@@ -1,0 +1,33 @@
+# Roda UMA vez (Actions > Espelhar dependencias > Run workflow).
+# Copia para o seu proprio repositorio (release "deps") os arquivos que o build precisava baixar
+# de repositorios de outra pessoa. Depois disso o build nao depende mais deles.
+name: Espelhar dependencias
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  espelho:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar do original
+        run: |
+          mkdir -p deps
+          gh release download payload-latest -R NixPort/nixport-rootfs -p payload-arm64.tar.gz -D deps
+          tag=$(gh release list -R NixPort/pi-respack -L 1 --json tagName -q '.[0].tagName')
+          gh release download "$tag" -R NixPort/pi-respack -p 'pi-agent-r*.zip' -D deps
+          ls -la deps
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Guardar no seu repositorio
+        run: |
+          if ! gh release view deps -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create deps -R "$GITHUB_REPOSITORY" --prerelease --title "Dependencias (copia propria)" \
+              --notes "Arquivos que o build do APK usa. Nao apague."
+          fi
+          gh release upload deps deps/* -R "$GITHUB_REPOSITORY" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

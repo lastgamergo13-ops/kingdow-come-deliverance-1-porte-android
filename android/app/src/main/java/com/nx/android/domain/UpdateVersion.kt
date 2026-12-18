@@ -57,7 +57,7 @@ data class ForkVersion(
 object UpdateVersion {
 
     /** The fork's own page on GitHub: the source, the issues and the releases all live there */
-    const val REPO_URL = "https://github.com/zFitness/nx2androidX"
+    const val REPO_URL = "https://github.com/lastgamergo13-ops/kingdow-come-deliverance-1-porte-android"
 
     /** The release page of the fork: it redirects to the newest release's tag */
     const val RELEASES_LATEST_URL = "$REPO_URL/releases/latest"

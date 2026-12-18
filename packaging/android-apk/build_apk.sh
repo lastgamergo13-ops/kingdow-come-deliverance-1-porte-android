@@ -51,11 +51,20 @@ fi
 
 mkdir -p "$cache"
 
-# 1. the rootfs (the supply channel's release)
+# 1. the rootfs and the assistant's engine: both come from this repository's own "deps" release
+# (the workflow "Espelhar dependencias" copies them there once), so nothing depends on another author's repository
+deps_repo=${NX2A_DEPS_REPO:-${GITHUB_REPOSITORY:-}}
+[[ -n $deps_repo ]] || die "set NX2A_DEPS_REPO=owner/repo (the repository whose 'deps' release holds the payload)"
 if [[ ! -s $cache/payload-arm64.tar.gz ]]; then
-    echo ">> the payload (nixport-rootfs@payload-latest)"
-    gh release download payload-latest -R NixPort/nixport-rootfs -p payload-arm64.tar.gz -D "$cache" \
-        || die "the payload is not reachable (gh release download payload-latest -R NixPort/nixport-rootfs)"
+    echo ">> the payload (release 'deps' of $deps_repo)"
+    gh release download deps -R "$deps_repo" -p payload-arm64.tar.gz -D "$cache" \
+        || die "the payload is not reachable: run the workflow 'Espelhar dependencias' first (release 'deps' of $deps_repo)"
+fi
+mkdir -p "$cache/pi-respack"
+if ! ls "$cache"/pi-respack/pi-agent-r*.zip >/dev/null 2>&1; then
+    echo ">> the assistant's engine (release 'deps' of $deps_repo)"
+    gh release download deps -R "$deps_repo" -p 'pi-agent-r*.zip' -D "$cache/pi-respack" \
+        || die "the engine package is not reachable: run the workflow 'Espelhar dependencias' first"
 fi
 
 # 2. the build tools

@@ -248,6 +248,11 @@ def engine_package(cache: Path) -> Path:
     cache (the download needs the network)."""
     folder = cache / 'pi-respack'
     folder.mkdir(parents=True, exist_ok=True)
+    mirrored = sorted(folder.glob('pi-agent-r*.zip'))
+    if mirrored:
+        # the package was put here from this repository's own 'deps' release (build_apk.sh): no outside repository is asked
+        print(f">> the assistant's engine (own mirror: {mirrored[-1].name})")
+        return mirrored[-1]
     try:
         latest = engine_release()
     except Exception as e:
