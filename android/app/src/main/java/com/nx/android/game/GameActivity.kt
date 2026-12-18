@@ -970,7 +970,7 @@ class GameActivity : ComponentActivity(), SurfaceHolder.Callback {
      * 帧率档位：App 的偏好是唯一真值（按游戏记着），宿主那边只是运行时的副本——
      * 钉住一档（60/40/30）或放它自由自适应（0），即时生效（perf_android.c 的 fps_pin 每 30 帧重读一次）。
      */
-    private fun aspectKey(): String = "aspect_mode.${titleId ?: "default"}"
+    private fun aspectKey(): String = "aspect_mode.${packTitleId ?: "default"}"
     private fun loadAspectMode(): Int = PrefsStore(this).str(aspectKey()).toIntOrNull()?.coerceIn(0, 4) ?: 0
     private fun saveAspectMode(mode: Int) {
         val m = mode.coerceIn(0, 4)
