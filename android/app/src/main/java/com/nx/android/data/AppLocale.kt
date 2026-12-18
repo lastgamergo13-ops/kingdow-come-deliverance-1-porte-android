@@ -31,10 +31,11 @@ class AppLocale @Inject constructor(@ApplicationContext private val base: Contex
 
     /** What the player picked: the phone's own setting, or one of the two languages */
     enum class Mode(val code: String) {
-        SYSTEM(""), ZH("zh"), EN("en");
+        PT("pt"), EN("en"), ZH("zh"), SYSTEM("system");
 
         companion object {
-            fun of(code: String): Mode = entries.firstOrNull { it.code == code } ?: SYSTEM
+            /** Nothing picked yet (an empty code) is Brazilian Portuguese: the app's own default language */
+            fun of(code: String): Mode = entries.firstOrNull { it.code == code } ?: PT
         }
     }
 
@@ -58,6 +59,7 @@ class AppLocale @Inject constructor(@ApplicationContext private val base: Contex
      */
     val locale: Locale? get() = when (mode) {
         Mode.SYSTEM -> null
+        Mode.PT -> Locale.forLanguageTag("pt-BR")
         Mode.ZH -> Locale.SIMPLIFIED_CHINESE
         Mode.EN -> Locale.US
     }

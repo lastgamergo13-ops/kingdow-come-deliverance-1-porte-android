@@ -7,6 +7,7 @@
 DM_ADAPTIVE_FPS	bool	1	profile	start	perf_android.c	the adaptive frame-rate governor (perf_android.c); 0 = off, the game runs at its own rate
 DM_ADAPT_UP_PCT	int	90	profile	?	perf_android.c	the governor steps up a rate when frames fit in this percent of the faster rate's budget (1..99)
 DM_ALIAS_WINDOWS	bool		debug	?	hle_svc.c	
+DM_ASPECT_MODE	int	0	app	live	gfx_vk_present.c jni_android.c	the picture's aspect ratio set by the app's display menu: 0 = the game's own, then the 16:9, 70mm IMAX 7:5 and 4:3 modes
 DM_AOC_DIR	str		porter	?	hle_fs.c hle_misc.c	the folder of the add-on content (DLC) the porter installed
 DM_AOC_OWNED	int		debug	?	hle_misc.c	
 DM_AUDIO	int		debug	start	hle_audio.c	silent sink (Android defaults to real output)

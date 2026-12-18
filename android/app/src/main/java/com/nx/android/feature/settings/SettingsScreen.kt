@@ -374,4 +374,5 @@ private fun languageLabel(mode: AppLocale.Mode): String = when (mode) {
     AppLocale.Mode.SYSTEM -> stringResource(R.string.set_language_system)
     AppLocale.Mode.ZH -> stringResource(R.string.set_language_zh)
     AppLocale.Mode.EN -> stringResource(R.string.set_language_en)
+    AppLocale.Mode.PT -> stringResource(R.string.set_language_pt)
 }

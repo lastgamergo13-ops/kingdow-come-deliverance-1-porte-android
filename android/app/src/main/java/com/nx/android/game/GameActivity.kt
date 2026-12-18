@@ -953,7 +953,14 @@ class GameActivity : ComponentActivity(), SurfaceHolder.Callback {
      */
     private fun applyDefaultDriver(pack: File) {
         val builtIn = Drivers.list(this).firstOrNull { it.shipped } ?: return
-        PackEnvStore.ensureDriverDefault(pack, builtIn.library.absolutePath)
+        val path = builtIn.library.absolutePath
+        val (lang, current) = PackEnvStore.current(pack)
+        // a game set up while the app shipped the older built-in driver still points at it: it moves to the new one
+        if (!current.isNullOrEmpty() && current != path && current.contains("/Turnip_Gen8_V39/")) {
+            PackEnvStore.set(pack, lang, path)
+            return
+        }
+        PackEnvStore.ensureDriverDefault(pack, path)
     }
 
     // ---- 性能 HUD 的开关与字段（App 的偏好，唯一真值）----

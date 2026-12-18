@@ -174,6 +174,7 @@
     <string name="set_language_system">跟随系统</string>
     <string name="set_language_zh">中文</string>
     <string name="set_language_en">English</string>
+    <string name="set_language_pt">葡萄牙语（巴西）</string>
     <string name="set_language_note">App 自己的语言。游戏自己的语言在库页的抽屉里，一个游戏一个。</string>
     <string name="set_keys_not_set">还没有设置</string>
     <string name="set_section_storage">存储</string>

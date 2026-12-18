@@ -34,8 +34,8 @@ object Drivers {
     class Refused(val refusal: Refusal) : IOException(refusal.name)
 
     /** App 内置的那个驱动（在 assets 里）：没有网络也能装 */
-    const val SHIPPED_ASSET = "drivers/Turnip_Gen8_V39.zip"
-    const val SHIPPED_NAME = "Turnip Gen8 V39"
+    const val SHIPPED_ASSET = "drivers/TurnipZ-0.5.0.zip"
+    const val SHIPPED_NAME = "TurnipZ v0.5.0"
 
     /** 内置驱动的记号：它在文件夹里，App 自带的那些因此删不掉 */
     private const val SHIPPED_MARK = ".shipped"
@@ -122,7 +122,11 @@ object Drivers {
      */
     fun ensureShipped(context: Context): Boolean {
         val root = root(context)
-        if (root.listFiles()?.any { it.isDirectory && File(it, SHIPPED_MARK).isFile } == true) return true
+        // the folder of the driver this build ships: if it is there and marked, nothing to do
+        if (File(File(root, idOf(SHIPPED_NAME)), SHIPPED_MARK).isFile) return true
+        // an older build shipped another driver: it stays installed as an ordinary one (the player may delete it),
+        // and only the mark moves to the driver this build ships
+        root.listFiles()?.filter { it.isDirectory && File(it, SHIPPED_MARK).isFile }?.forEach { File(it, SHIPPED_MARK).delete() }
         val r = installShipped(context)
         val driver = r.getOrNull() ?: return false
         File(File(root, driver.id), SHIPPED_MARK).writeText("")

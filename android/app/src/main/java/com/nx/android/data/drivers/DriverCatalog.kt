@@ -26,6 +26,9 @@ object DriverCatalog {
     private const val TURNIP_710 = "https://github.com/Vauzi-17/710/releases/download/4.6/"
 
     val RELEASES = listOf(
+        // the driver the app ships (in its assets, from this repository): no address, nothing to download
+        DriverRelease("TurnipZ-0.5.0.zip", "TurnipZ v0.5.0", "TurnipZ v0.5.0",
+            DriverNote.GPU_6XX_7XX_8XX, ""),
         DriverRelease("Turnip_Gen8_V39.zip", "Turnip Gen8 V39", "Turnip Gen8 V39",
             DriverNote.GPU_8XX, BASE + "Turnip_Gen8_V39.zip"),
         // the Switch build first: it is the one this app's games want (a Switch emulator runs on it)
@@ -40,7 +43,7 @@ object DriverCatalog {
     )
 
     /** 内置的那个（assets 里，不用网络） */
-    val SHIPPED = RELEASES.first { it.file == "Turnip_Gen8_V39.zip" }
+    val SHIPPED = RELEASES.first { it.file == "TurnipZ-0.5.0.zip" }
 
     /**
      * 下载一个驱动并装好。进度从 0 到 1。下载写进 cache 里的 .part 文件，装好了才算数——

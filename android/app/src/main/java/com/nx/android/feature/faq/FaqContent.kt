@@ -26,6 +26,7 @@ object FaqContent {
         when (mode) {
             AppLocale.Mode.ZH -> "nx2a/agent/workspace/knowledge/faq_zh.json"
             AppLocale.Mode.EN -> "nx2a/agent/workspace/knowledge/faq_en.json"
+            AppLocale.Mode.PT -> "nx2a/agent/workspace/knowledge/faq_en.json"
             AppLocale.Mode.SYSTEM ->
                 if (deviceLanguage == "zh") "nx2a/agent/workspace/knowledge/faq_zh.json"
                 else "nx2a/agent/workspace/knowledge/faq_en.json"
