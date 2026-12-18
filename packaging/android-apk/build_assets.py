@@ -365,6 +365,12 @@ def dotnet_runtime(cache):
     the shader translator), which are built on the computer and shipped with the app — the phone cannot build them (its
     SDK crashes without ICU and a restore needs the network), so the SDK's compilers and MSBuild would be dead weight
     there (221 MB against the runtime's 50)"""
+    mirrored = sorted(cache.glob('dotnet-runtime-*-linux-arm64.tar.gz'))
+    if mirrored:
+        # the runtime was put here from this repository's own 'deps' release (build_apk.sh): Microsoft's list is not asked
+        name = mirrored[-1].name
+        print(f'>> the .NET runtime (own mirror: {name})')
+        return {'url': '', 'hash': '', 'version': name[len('dotnet-runtime-'):-len('-linux-arm64.tar.gz')], 'file': mirrored[-1]}
     req = urllib.request.Request(DOTNET_INDEX, headers={'User-Agent': 'nx2android-android-apk'})
     with urllib.request.urlopen(req, timeout=120) as r: rel = json.loads(r.read())
     item = None

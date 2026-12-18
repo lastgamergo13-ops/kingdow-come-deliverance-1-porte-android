@@ -51,10 +51,10 @@ fi
 
 mkdir -p "$cache"
 
-# 1. the rootfs and the assistant's engine: both come from this repository's own "deps" release
-# (the workflow "Espelhar dependencias" copies them there once), so nothing depends on another author's repository
+# 1. everything the build downloads comes from this repository's own "deps" release (the workflow
+# "Espelhar dependencias" copies it there once), so nothing depends on another person's repository or server
 deps_repo=${NX2A_DEPS_REPO:-${GITHUB_REPOSITORY:-}}
-[[ -n $deps_repo ]] || die "set NX2A_DEPS_REPO=owner/repo (the repository whose 'deps' release holds the payload)"
+[[ -n $deps_repo ]] || die "set NX2A_DEPS_REPO=owner/repo (the repository whose 'deps' release holds the downloads)"
 if [[ ! -s $cache/payload-arm64.tar.gz ]]; then
     echo ">> the payload (release 'deps' of $deps_repo)"
     gh release download deps -R "$deps_repo" -p payload-arm64.tar.gz -D "$cache" \
@@ -66,6 +66,34 @@ if ! ls "$cache"/pi-respack/pi-agent-r*.zip >/dev/null 2>&1; then
     gh release download deps -R "$deps_repo" -p 'pi-agent-r*.zip' -D "$cache/pi-respack" \
         || die "the engine package is not reachable: run the workflow 'Espelhar dependencias' first"
 fi
+# The other downloads (the NDK, the ARM64 compiler, the Vulkan driver, the NuGet package, the .NET runtime, the
+# Debian packages, the Python wheels) are taken from the same release when it has them; a file it lacks is
+# fetched from its original source, as before. The scripts check each file's checksum either way.
+mirror() {   # mirror <asset (a pattern is fine)> <folder>
+    mkdir -p "$2"
+    if compgen -G "$2/$1" >/dev/null; then return 0; fi
+    gh release download deps -R "$deps_repo" -p "$1" -D "$2" >/dev/null 2>&1 \
+        || echo "   (not in the mirror: $1 - the original source will be used)"
+}
+mirror_tar() {   # mirror_tar <asset> <folder>: a folder kept as one archive
+    if [[ -n $(ls -A "$2" 2>/dev/null) ]]; then return 0; fi
+    mkdir -p "$2"
+    local t; t=$(mktemp -d)
+    if gh release download deps -R "$deps_repo" -p "$1" -D "$t" >/dev/null 2>&1; then
+        tar -xf "$t/$1" -C "$2"
+    else
+        echo "   (not in the mirror: $1 - the original source will be used)"
+    fi
+    rm -rf "$t"
+}
+echo ">> the mirrored downloads"
+mirror android-ndk-r27c-linux.zip "$cache"
+mirror android-ndk-27.1.12297006-linux-aarch64-ours.tar.gz "$cache"
+mirror Turnip_Gen8_V39.zip "$cache"
+mirror libhac.0.19.0.nupkg "$cache/nuget"
+mirror 'dotnet-runtime-*-linux-arm64.tar.gz' "$cache"
+mirror_tar deb-cache.tar "$cache/.deb-cache"
+mirror_tar pylibs.tar "$cache/pylibs"
 
 # 2. the build tools
 echo ">> the build tools"

@@ -1,6 +1,6 @@
 # Roda UMA vez (Actions > Espelhar dependencias > Run workflow).
-# Copia para o seu proprio repositorio (release "deps") os arquivos que o build precisava baixar
-# de repositorios de outra pessoa. Depois disso o build nao depende mais deles.
+# Copia para o seu proprio repositorio (release "deps") tudo que o build do APK baixava de fora,
+# conferindo as somas de verificacao. Depois disso o build usa so a sua copia.
 name: Espelhar dependencias
 
 on:
@@ -12,22 +12,72 @@ permissions:
 jobs:
   espelho:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
-      - name: Baixar do original
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Baixar dos originais
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p deps
+          set -euo pipefail
+          mkdir -p deps work
+          # rootfs e motor do assistente
           gh release download payload-latest -R NixPort/nixport-rootfs -p payload-arm64.tar.gz -D deps
           tag=$(gh release list -R NixPort/pi-respack -L 1 --json tagName -q '.[0].tagName')
           gh release download "$tag" -R NixPort/pi-respack -p 'pi-agent-r*.zip' -D deps
+          # NDK do Android (Google)
+          curl -fL --retry 3 -o deps/android-ndk-r27c-linux.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+          echo "090e8083a715fdb1a3e402d0763c388abb03fb4e  deps/android-ndk-r27c-linux.zip" | sha1sum -c -
+          # compilador ARM64
+          gh release download v1.0.0 -R zhuwanhong/android-sdk-linux-arm64 -p android-ndk-27.1.12297006-linux-aarch64-ours.tar.gz -D deps
+          echo "218286f50194da7470e20b4fad261cf05d7923cc8b81613ad09e118052595bb1  deps/android-ndk-27.1.12297006-linux-aarch64-ours.tar.gz" | sha256sum -c -
+          # driver de GPU
+          gh release download v39 -R StevenMXZ/Adreno-Tools-Drivers -p Turnip_Gen8_V39.zip -D deps
+          echo "572e415c11b636ea2a4c4968c60a9b24e459302549c8ea38e814dbd07e40654d  deps/Turnip_Gen8_V39.zip" | sha256sum -c -
+          # pacote NuGet
+          curl -fL --retry 3 -o deps/libhac.0.19.0.nupkg https://www.nuget.org/api/v2/package/LibHac/0.19.0
+          # runtime do .NET (Microsoft), conferido pela soma SHA-512 da lista deles
+          python3 - << 'PY'
+          import json, urllib.request, hashlib, pathlib
+          idx = 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json'
+          head = {'User-Agent': 'espelho'}
+          rel = json.loads(urllib.request.urlopen(urllib.request.Request(idx, headers=head), timeout=120).read())
+          item = None
+          for r in rel['releases']:
+              for f in (r.get('runtime') or {}).get('files', []):
+                  if f.get('rid') == 'linux-arm64' and f['name'] == 'dotnet-runtime-linux-arm64.tar.gz':
+                      item = f
+                      break
+              if item:
+                  break
+          name = item['url'].rsplit('/', 1)[-1]
+          data = urllib.request.urlopen(urllib.request.Request(item['url'], headers=head), timeout=600).read()
+          assert hashlib.sha512(data).hexdigest().lower() == item['hash'].lower(), 'soma SHA-512 diferente'
+          pathlib.Path('deps', name).write_bytes(data)
+          print(name)
+          PY
+          # pacotes Debian (indice + arquivos .deb)
+          python3 packaging/android-apk/fetch_debs.py --out work/debs --cache work/deb-cache glslc > /dev/null
+          tar -cf deps/deb-cache.tar -C work/deb-cache .
+          # bibliotecas Python (wheels para o Python 3.13 do celular)
+          mkdir -p work/wheels work/pylibs
+          for m in lz4 capstone pillow fonttools pyyaml pycryptodome backports.zstd; do
+            python3 -m pip download --only-binary=:all: --no-deps --platform manylinux2014_aarch64 \
+              --python-version 3.13 --implementation cp -d work/wheels "$m"
+          done
+          for w in work/wheels/*.whl; do unzip -q -o "$w" -d work/pylibs; done
+          tar -cf deps/pylibs.tar -C work/pylibs .
           ls -la deps
+      - name: Guardar no seu repositorio
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: Guardar no seu repositorio
         run: |
+          set -euo pipefail
           if ! gh release view deps -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create deps -R "$GITHUB_REPOSITORY" --prerelease --title "Dependencias (copia propria)" \
               --notes "Arquivos que o build do APK usa. Nao apague."
           fi
           gh release upload deps deps/* -R "$GITHUB_REPOSITORY" --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}
