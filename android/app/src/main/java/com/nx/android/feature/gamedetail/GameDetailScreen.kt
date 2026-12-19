@@ -189,6 +189,8 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
     var removal by remember { mutableStateOf<RemovalRequest?>(null) }
     // 删除存档：等玩家确认（删的是游戏自己的进度，不可恢复）
     var pendingDelete by remember { mutableStateOf(false) }
+    // mods and performance of the game (a dialog)
+    var tuningOpen by remember { mutableStateOf(false) }
     // 可移动卡（SD 卡）上 App 自己的端口目录：插着才有
     val cardDirs = remember { StorageVolumes.removablePortsDirs(context) }
     // 搬移：等玩家确认的目标目录（null = 没有要搬的）
@@ -492,6 +494,13 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
                                     else shareGameLog(p)
                                 },
                             )
+                            if (ported != null) {
+                                DropdownMenuItem(
+                                    text = { Text(locale.str(R.string.tune_menu)) },
+                                    leadingIcon = { Icon(Icons.Filled.Tune, null, Modifier.size(18.dp)) },
+                                    onClick = { menuOpen = false; tuningOpen = true },
+                                )
+                            }
                             // 发送到桌面：桌面快捷方式（pin shortcut），点击与库页卡片走同一扇门（已完成的游戏才有）
                             DropdownMenuItem(
                                 text = { Text(locale.str(R.string.lib_pin_shortcut)) },
@@ -641,6 +650,10 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
             }
         }
         }
+    }
+
+    if (tuningOpen && ported != null) {
+        GameTuningDialog(ported.pack, ported.romfsAt, onDismiss = { tuningOpen = false })
     }
 
     // 删除存档的确认框：写明后果（不可恢复），并指向导出入口

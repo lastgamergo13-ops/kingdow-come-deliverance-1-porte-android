@@ -252,6 +252,25 @@ internal object PackEnvStore {
         }
     }
 
+    /** The value of one env.txt row, or null when there is none */
+    fun envRow(pack: File, key: String): String? =
+        lines(pack).map { splitRow(it) }.firstOrNull { it.first == key }?.second?.trim()
+
+    /** Sets one env.txt row (null removes it); the porter's comments and the other rows stay as they are */
+    fun setEnvRow(pack: File, key: String, value: String?) {
+        val out = ArrayList<String>()
+        var done = false
+        for (l in lines(pack)) {
+            if (splitRow(l).first == key) {
+                if (value != null && !done) { out.add("$key=$value"); done = true }
+            } else {
+                out.add(l)
+            }
+        }
+        if (value != null && !done) out.add("$key=$value")
+        writeEnvLines(pack, out)
+    }
+
     private fun writeEnvLines(pack: File, out: List<String>) {
         val env = File(pack, "env.txt")
         val tmp = File(pack, "env.txt.new")

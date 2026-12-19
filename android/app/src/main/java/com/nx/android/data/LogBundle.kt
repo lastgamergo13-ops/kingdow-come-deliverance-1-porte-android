@@ -148,6 +148,47 @@ object LogBundle {
         } else null)
         val mem = memoryText()
         if (mem.isNotBlank()) b.append(mem)
+        val exits = exitReasonsText(context)
+        if (exits.isNotBlank()) b.append(exits)
+        return b.toString()
+    }
+
+    /**
+     * Why the app's last processes ended (Android 11 and newer keeps it): a game the system killed (out of
+     * memory, a signal, a native crash) leaves no line of its own in the game's log, and this does.
+     */
+    fun exitReasonsText(context: Context): String {
+        if (Build.VERSION.SDK_INT < 30) return ""
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return ""
+        val list = try { am.getHistoricalProcessExitReasons(context.packageName, 0, 8) } catch (e: Exception) { return "" }
+        if (list.isEmpty()) return ""
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val b = StringBuilder("last process exits (newest first):\n")
+        for (i in list) {
+            val why = when (i.reason) {
+                1 -> "EXIT_SELF (the app ended itself)"
+                2 -> "SIGNALED (a signal killed it)"
+                3 -> "LOW_MEMORY (the system killed it for memory)"
+                4 -> "CRASH (a Java/Kotlin exception)"
+                5 -> "CRASH_NATIVE (a native crash)"
+                6 -> "ANR (not responding)"
+                7 -> "INITIALIZATION_FAILURE"
+                8 -> "PERMISSION_CHANGE"
+                9 -> "EXCESSIVE_RESOURCE_USAGE"
+                10 -> "USER_REQUESTED"
+                11 -> "USER_STOPPED"
+                12 -> "DEPENDENCY_DIED"
+                13 -> "OTHER"
+                14 -> "FREEZER"
+                else -> "UNKNOWN (${i.reason})"
+            }
+            b.append("  ").append(fmt.format(Date(i.timestamp))).append("  ").append(i.processName)
+                .append(": ").append(why).append(", status ").append(i.status)
+                .append(", rss ").append(i.rss / 1024).append(" MB, importance ").append(i.importance)
+            val d = i.description
+            if (!d.isNullOrBlank()) b.append(", ").append(d)
+            b.append('\n')
+        }
         return b.toString()
     }
 
