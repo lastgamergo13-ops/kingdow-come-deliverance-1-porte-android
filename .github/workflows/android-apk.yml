@@ -59,7 +59,11 @@ jobs:
       - name: Compilar o app
         run: |
           export DOTNET="$(which dotnet)"
-          bash packaging/android-apk/build_apk.sh release
+          for t in 1 2; do
+            bash packaging/android-apk/build_apk.sh release && break
+            [ "$t" = 2 ] && exit 1
+            echo "::warning::tentativa $t falhou; esperando 60 s"; sleep 60
+          done
         env:
           GH_TOKEN: ${{ github.token }}
       - name: APK
