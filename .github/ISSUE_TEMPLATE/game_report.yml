@@ -61,7 +61,7 @@ body:
     id: app-version
     attributes:
       label: App version
-      description: The nx2androidX version you are running (the app's Settings tab, or the release you downloaded).
+      description: The nx2Arm version you are running (the app's Settings tab, or the release you downloaded).
       placeholder: "0.3.0-alpha05"
     validations:
       required: false

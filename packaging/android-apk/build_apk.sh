@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # Build the phone app: the payload (the rootfs, the build tools, the tool's tree) and the APK.
 #
-#   bash packaging/android-apk/build_apk.sh [debug|release]
+#   bash packaging/android-apk/build_apk.sh [debug|release] [--no-payload] [--payload-ref <ref>] [--edge-ref <ref>]
+#
+# **The default build is the dual-source release shape**: the payload's tool tree and game profiles
+# are staged from the frozen trunk (`arm`), and the edge config carries `arm..arm-quick` over it — so
+# every APK lists main and edge in the build-core picker. `--payload-ref HEAD` turns it into a dev
+# build whose payload is the checkout itself (the edge diff goes empty and is skipped). --edge-ref
+# names the ref the edge config carries (default arm-quick; a release build passes HEAD, the tag).
 #
 # The steps:
 #   1. the rootfs from the nixport payload release (the patched glibc, Python and the rest of the runtime)
@@ -16,14 +22,33 @@ cd -- "$(dirname -- "$0")/../.."
 root=$PWD
 here=$root/packaging/android-apk
 cache=$here/.cache
-variant=${1:-debug}
-# --no-payload: only the app, without the rootfs and the build tools (the phone already has them unpacked)
-payload_flag=""
-for a in "$@"; do
-    [[ $a == --no-payload ]] && payload_flag="-PnoPayload"
-done
 
 die() { echo "android-apk: $*" >&2; exit 1; }
+
+variant=debug
+# --no-payload: only the app, without the rootfs and the build tools (the phone already has them unpacked)
+payload_flag=""
+payload_ref="arm"    # the frozen trunk; --payload-ref HEAD turns this into a checkout-payload dev build
+edge_ref="arm-quick"
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        debug|release) variant=$1 ;;
+        --no-payload) payload_flag="-PnoPayload" ;;
+        --payload-ref) [[ $# -ge 2 ]] || die "--payload-ref needs a ref"; payload_ref=$2; shift ;;
+        --edge-ref) [[ $# -ge 2 ]] || die "--edge-ref needs a ref"; edge_ref=$2; shift ;;
+        *) die "unknown argument: $1 (usage: build_apk.sh [debug|release] [--no-payload] [--payload-ref <ref>] [--edge-ref <ref>])" ;;
+    esac
+    shift
+done
+# the dual-source build's refs, handed to build_assets.py
+ref_args=()
+[[ -n $payload_ref ]] && ref_args+=(--payload-ref "$payload_ref")
+[[ -n $edge_ref ]] && ref_args+=(--edge-ref "$edge_ref")
+# a clone without the trunk branch falls back to the checkout: a dev build whose edge diff goes empty
+if [[ -n $payload_ref ]] && ! git rev-parse --verify --quiet "$payload_ref" >/dev/null; then
+    echo ">> warning: $payload_ref is not in this checkout, staging the payload from the checkout (dev build, no edge config)"
+    ref_args=()
+fi
 
 command -v gh >/dev/null || die "the gh CLI is needed (the rootfs comes from the nixport payload release)"
 # The scripts need Python 3.11+: macOS's /usr/bin/python3 is 3.9, whose TLS stack stalls on the Debian index.
@@ -55,15 +80,13 @@ mkdir -p "$cache"
 # "Espelhar dependencias" copies it there once), so nothing depends on another person's repository or server
 deps_repo=${NX2A_DEPS_REPO:-${GITHUB_REPOSITORY:-}}
 [[ -n $deps_repo ]] || die "set NX2A_DEPS_REPO=owner/repo (the repository whose 'deps' release holds the downloads)"
-if [[ ! -s $cache/payload-arm64.tar.gz ]]; then
-    echo ">> the payload (release 'deps' of $deps_repo)"
-    gh release download deps -R "$deps_repo" -p payload-arm64.tar.gz -D "$cache" \
-        || die "the payload is not reachable: run the workflow 'Espelhar dependencias' first (release 'deps' of $deps_repo)"
-fi
+    echo ">> the payload (release 'deps-arm-quick' of $deps_repo)"
+    gh release download deps-arm-quick -R "$deps_repo" -p payload-arm64.tar.gz -D "$cache" \
+        || die "the payload is not reachable: run the workflow 'Espelhar dependencias' first (release 'deps-arm-quick' of $deps_repo)"
 mkdir -p "$cache/pi-respack"
 if ! ls "$cache"/pi-respack/pi-agent-r*.zip >/dev/null 2>&1; then
-    echo ">> the assistant's engine (release 'deps' of $deps_repo)"
-    gh release download deps -R "$deps_repo" -p 'pi-agent-r*.zip' -D "$cache/pi-respack" \
+    echo ">> the assistant's engine (release 'deps-arm-quick' of $deps_repo)"
+    gh release download deps-arm-quick -R "$deps_repo" -p 'pi-agent-r*.zip' -D "$cache/pi-respack" \
         || die "the engine package is not reachable: run the workflow 'Espelhar dependencias' first"
 fi
 # The other downloads (the NDK, the ARM64 compiler, the Vulkan driver, the NuGet package, the .NET runtime, the
@@ -72,14 +95,14 @@ fi
 mirror() {   # mirror <asset (a pattern is fine)> <folder>
     mkdir -p "$2"
     if compgen -G "$2/$1" >/dev/null; then return 0; fi
-    gh release download deps -R "$deps_repo" -p "$1" -D "$2" >/dev/null 2>&1 \
+    gh release download deps-arm-quick -R "$deps_repo" -p "$1" -D "$2" >/dev/null 2>&1 \
         || echo "   (not in the mirror: $1 - the original source will be used)"
 }
 mirror_tar() {   # mirror_tar <asset> <folder>: a folder kept as one archive
     if [[ -n $(ls -A "$2" 2>/dev/null) ]]; then return 0; fi
     mkdir -p "$2"
     local t; t=$(mktemp -d)
-    if gh release download deps -R "$deps_repo" -p "$1" -D "$t" >/dev/null 2>&1; then
+    if gh release download deps-arm-quick -R "$deps_repo" -p "$1" -D "$t" >/dev/null 2>&1; then
         tar -xf "$t/$1" -C "$2"
     else
         echo "   (not in the mirror: $1 - the original source will be used)"
@@ -105,8 +128,9 @@ echo ">> the app's assets"
 if [[ -n $payload_flag ]]; then
     echo "   skipped (--no-payload): the phone must already have the environment"
 else
+    [[ -n $payload_ref ]] && echo "   the payload's source: $payload_ref (the edge config: ${edge_ref:-arm-quick} over it)"
     "$py" "$here/build_assets.py" --out "$cache/assets" --apk-out "$cache/apk-assets" \
-        --payload "$cache/payload-arm64.tar.gz" --toolchain "$cache/toolchain"
+        --payload "$cache/payload-arm64.tar.gz" --toolchain "$cache/toolchain" ${ref_args[@]+"${ref_args[@]}"}
     # nx_extract for the phone, built here (the phone's .NET SDK cannot): after the assets, which it joins
     "$py" "$here/build_nx_extract.py" || echo "   (no nx_extract for the phone: the .NET SDK is missing)"
     # The phone runs the C# tools but cannot build them: without them it would try to build the shader

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import os
 from host_cc import posix, ubsan
+from cc_cache import compile_cached
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -153,8 +154,9 @@ class ControlMemory(unittest.TestCase):
             c, exe = Path(tmp)/'check.c', Path(tmp)/'check'
             c.write_text(harness(), encoding='utf-8')
             # -fno-strict-aliasing as in the Android build (nxnative/dm/android/build.py): hle_nvn.c writes its cmd_t over the opaque NVNcommandBuffer
-            subprocess.run(['cc','-std=gnu11','-O2','-fno-strict-aliasing','-Wall','-Wextra','-Wno-unused-variable',
-                            '-Wno-unused-function','-I',str(NVN),'-I',str(NVN/'include'),str(c),'-pthread','-o',str(exe)],check=True)
+            build = compile_cached('cc',['-std=gnu11','-O2','-fno-strict-aliasing','-Wall','-Wextra','-Wno-unused-variable',
+                            '-Wno-unused-function','-I',str(NVN),'-I',str(NVN/'include')], c, exe, post=('-pthread',))
+            assert build.returncode == 0, build.stderr
             subprocess.run([str(exe)],check=True)
 
 
@@ -299,8 +301,9 @@ class ControlMemoryCapacity(unittest.TestCase):
         source.write_text(code, encoding='utf-8')
         flags = ['-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer'] if cls.sanitize else []
         # -fno-strict-aliasing as in the Android build: hle_nvn.c writes its cmd_t over the opaque NVNcommandBuffer
-        subprocess.run(['cc','-std=gnu11','-O1','-fno-strict-aliasing','-g','-pthread',*flags,'-I'+str(NVN),
-                        '-I'+str(NVN/'include'),str(source),'-o',str(binary)],check=True,capture_output=True)
+        build = compile_cached('cc',['-std=gnu11','-O1','-fno-strict-aliasing','-g','-pthread',*flags,'-I'+str(NVN),
+                        '-I'+str(NVN/'include')], source, binary)
+        assert build.returncode == 0, build.stderr
         return binary
 
     def run_capacity(self, mode, grant, count):

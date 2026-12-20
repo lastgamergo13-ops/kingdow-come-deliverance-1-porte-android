@@ -6,10 +6,18 @@ the patched glibc, Python and the rest of the runtime), the toolchain from Googl
 tool's own tree from this repository.
 
     python3 build_assets.py --out <dir> --apk-out <dir> [--payload <file>] [--toolchain <dir>] [--wheels <dir>]
+                            [--payload-ref <ref>] [--edge-ref <ref>]
 
 --out is the working tree: the tool's tree is staged there, and the scripts that build the C# tools and the
 driver's hooks add their own files to it afterwards (--finalize packs it again). --apk-out is what the Gradle
 build takes as the app's assets:
+
+--payload-ref stages the tool tree (porter/, nxnative/, phone_tools/) and the game profiles from a ref
+instead of the checkout (git archive): the APK's payload is the frozen trunk even when the build runs on
+the edge line. --edge-ref names the ref the edge config carries over the payload (default arm-quick; a
+release build passes HEAD, the tag itself) and the ref the rolling profiles package is cut from: the edge
+line's games tree goes into a second package beside the frozen one (skipped when the two trees are the
+same, as in a dev build or a main release).
 
     <apk>/payload.tar.gz   the environment in one archive: rootfs/ and tool/ (the tool's tree, the compiler, the
                            .NET runtime) and agent/ (the assistant's engine). The permissions travel with the
@@ -25,12 +33,13 @@ REPO = Path(__file__).resolve().parent.parent.parent
 # What the app needs from the repository: the pipeline and the engine. The desktop app's GUI (PySide6), the probes,
 # the tests and the documentation are not on the phone.
 KEEP = ['porter', 'nxnative']
-SKIP_DIRS = {'__pycache__', '.git', '.github', '.githooks', '.claude', '.idea', '.vscode', 'probes', 'tests', 'devtools',
-             'packaging', 'docs', 'gui', 'ios', 'out', 'build', '.pytest_cache'}
+SKIP_DIRS = {'__pycache__', '.git', '.github', '.githooks', '.claude', '.idea', '.vscode', 'probe', 'probes', 'tests',
+             'devtools', 'packaging', 'docs', 'gui', 'ios', 'out', 'build', '.pytest_cache'}
 # The tool's own tree holds what a local build left behind (nx_extract's bin/ and obj/): the phone does not need it.
 # The build tools have bin directories of their own (the toolchain's clang/bin, its bin/glslc): they are part of the
-# tools, so only the tool's tree is stripped of them.
-TOOL_SKIP = SKIP_DIRS | {'bin', 'obj'}
+# tools, so only the tool's tree is stripped of them. dmsh_xlate_bin is the iOS chain's prebuilt shader translator:
+# the phone runs the one built for it (tool/tools/dmsh_xlate), never this one (4.65 MB of dead weight).
+TOOL_SKIP = SKIP_DIRS | {'bin', 'obj', 'dmsh_xlate_bin'}
 SKIP_FILES = {'.DS_Store'}
 # The two fonts the shared font is built from (dm/tools/cjk_font.py): the phone never rebuilds it, so the built font
 # and the license texts travel and the sources do not (4.25 MB of sources for 3.16 MB of built font).
@@ -75,6 +84,30 @@ def in_profile_dir(rel: Path):
     return bool(PROFILE_DIR.match(parts[parts.index('games') + 1])) if parts.index('games') + 1 < len(parts) else False
 
 
+def stage_ref(ref: str, staging: Path, repo: Path = REPO) -> Path:
+    """The tool tree out of a ref, materialized into [staging] with git archive.
+
+    --payload-ref builds the payload from a frozen ref (the arm branch) while the build itself runs on
+    another checkout: the tree the phone gets is the ref's, not the checkout's. Only the paths the ref
+    actually holds are archived (a ref without phone_tools is still a source), and the archive is
+    streamed through tar - the games folder alone is half a gigabyte."""
+    if subprocess.run(['git', '-C', str(repo), 'rev-parse', '--verify', '--quiet', ref],
+                      capture_output=True).returncode:
+        raise SystemExit(f'android-apk: the payload ref {ref} is not in this checkout')
+    paths = [name for name in KEEP + ['phone_tools']
+             if subprocess.run(['git', '-C', str(repo), 'cat-file', '-e', f'{ref}:{name}'],
+                               capture_output=True).returncode == 0]
+    if not paths:
+        raise SystemExit(f"android-apk: {ref} holds none of {KEEP + ['phone_tools']}: it cannot be the payload's source")
+    staging.mkdir(parents=True, exist_ok=True)
+    archive = subprocess.Popen(['git', '-C', str(repo), 'archive', ref, '--'] + paths, stdout=subprocess.PIPE)
+    untar = subprocess.run(['tar', '-x', '-C', str(staging)], stdin=archive.stdout)
+    archive.stdout.close()
+    if archive.wait() or untar.returncode:
+        raise SystemExit(f'android-apk: the tool tree of {ref} could not be materialized (git archive | tar)')
+    return staging
+
+
 def profiles_out(cache: Path):
     """Where the game profiles package goes: beside the assets, not in them"""
     d = cache / 'profiles'
@@ -82,18 +115,118 @@ def profiles_out(cache: Path):
     return d
 
 
-def cut_profiles(games: Path, out: Path):
+def cut_profiles(games: Path, out: Path, revision: Path = None, commit: str = '', rolling: bool = False,
+                 manifest_name: str = 'profiles.json'):
     """Cuts the game profiles package and returns (its manifest, the package's path).
 
     The package is the app's second artifact: the app carries only the manifest (the package's name, its digest
     and its revision), so the player can tell whether the package they imported is the one this build made.
+
+    [revision] is the porter/revision.py of the tree the profiles come from: with --payload-ref the profiles
+    are another ref's, and the package's label is that tree's, not this checkout's. [commit] overrides the
+    commit the receipt names: the rolling package's receipt names the edge ref's own commit, not the upstream
+    sync the revision file records. [rolling] cuts the rolling package (the edge line's games tree, a superset
+    of the frozen one): its name says it is the rolling one, so the two packages of an edge release never
+    collide. [manifest_name] is the receipt beside the package (the rolling one's is profiles-rolling.json,
+    so it does not overwrite the frozen one's).
     """
     spec = importlib.util.spec_from_file_location('profiles_zip', REPO / 'devtools/profiles_zip.py')
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    manifest, path = mod.cut(games, out / f'nx2a-profiles-r{mod.PROFILES_REVISION}-{mod.PROFILES_COMMIT[:8]}.zip')
-    mod.write_manifest(manifest, out / 'profiles.json')
+    rev, com = mod.PROFILES_REVISION, mod.PROFILES_COMMIT
+    if revision is not None:
+        spec_rev = importlib.util.spec_from_file_location('profiles_revision', revision)
+        mod_rev = importlib.util.module_from_spec(spec_rev)
+        spec_rev.loader.exec_module(mod_rev)
+        rev, com = mod_rev.PROFILES_REVISION, mod_rev.PROFILES_COMMIT
+    if commit:
+        com = commit
+    kind = 'rolling-' if rolling else ''
+    manifest, path = mod.cut(games, out / f'nx2arm-profiles-{kind}r{rev}-{com[:8]}.zip', revision=rev, commit=com)
+    mod.write_manifest(manifest, out / manifest_name)
     print(f'   {manifest["count"]} game profile(s), {manifest["size"] / 2**20:.1f} MB, sha256 {manifest["sha256"][:16]}')
+    return manifest, path
+
+
+# The game profiles folder inside a ref's tree: the frozen package is cut from the payload ref's, the
+# rolling one from the edge ref's.
+GAMES = 'nxnative/dm/games'
+
+
+def ref_hash(ref: str, repo: Path = REPO) -> str:
+    """What a rev-parse of [ref] gives ('' when it does not resolve): a commit's hash, or a subtree's
+    tree hash for a ref:path form. Two refs whose games trees hash the same hold the same profiles."""
+    r = subprocess.run(['git', '-C', str(repo), 'rev-parse', '--verify', '--quiet', ref],
+                       capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ''
+
+
+def stage_games_ref(ref: str, staging: Path, repo: Path = REPO) -> Path:
+    """The games tree out of a ref, materialized into [staging] with git archive.
+
+    The rolling profiles package is cut from the edge ref's games tree, and only that subtree is needed:
+    the rest of the edge tool tree is the edge config's business (devtools/build_edge_config.py), not the
+    payload's. The caller checks the ref holds the games tree first (ref_hash), so the archive cannot
+    fail on a missing path."""
+    staging.mkdir(parents=True, exist_ok=True)
+    archive = subprocess.Popen(['git', '-C', str(repo), 'archive', ref, '--', GAMES], stdout=subprocess.PIPE)
+    untar = subprocess.run(['tar', '-x', '-C', str(staging)], stdin=archive.stdout)
+    archive.stdout.close()
+    if archive.wait() or untar.returncode:
+        raise SystemExit(f'android-apk: the games tree of {ref} could not be materialized (git archive | tar)')
+    return staging / GAMES
+
+
+def edge_revision(ref: str, staging: Path, repo: Path = REPO):
+    """The edge tree's own porter/revision.py, materialized (the rolling package's revision label is the
+    edge tree's, not this checkout's); None when the ref holds none (the checkout's label stays)."""
+    r = subprocess.run(['git', '-C', str(repo), 'show', f'{ref}:porter/revision.py'], capture_output=True)
+    if r.returncode:
+        return None
+    staging.mkdir(parents=True, exist_ok=True)
+    f = staging / 'revision.py'
+    f.write_bytes(r.stdout)
+    return f
+
+
+def cut_rolling_profiles(payload_ref: str, edge_ref: str, out: Path, work: Path, repo: Path = REPO):
+    """The rolling profiles package (the edge line's games tree) beside the frozen one, or None when skipped.
+
+    The edge config carries the shared core's diff and never the game profiles
+    (devtools/build_edge_config.py), so a game the edge line adds reaches the player only through this
+    package: an edge release ships two packages, the frozen one (the payload ref's games tree) and the
+    rolling one (the edge ref's, a superset). The receipt inside says what the package really is: the
+    edge ref's commit and the edge tree's own profile list.
+
+    Skipped - with the reason said - when there is no dual-source build (the payload is the checkout
+    itself, so the rolling tree would be the frozen tree) or when the edge ref's games tree is the
+    payload ref's (a main release: the tag is the frozen trunk's commit, and the second zip would be a
+    copy of the first)."""
+    if not payload_ref:
+        print('>> no rolling profiles package: the payload is the checkout itself (no --payload-ref), '
+              'the rolling tree would be the frozen tree')
+        return None
+    edge_commit = ref_hash(f'{edge_ref}^{{commit}}', repo)   # peeled: an annotated tag's own hash is not the commit's
+    if not edge_commit:
+        print(f'>> no rolling profiles package: the edge ref {edge_ref} is not in this checkout '
+              '(a tag checkout has no branches; the release then carries the frozen package alone)')
+        return None
+    edge_games = ref_hash(f'{edge_ref}:{GAMES}', repo)
+    if not edge_games:
+        print(f'>> no rolling profiles package: the edge ref {edge_ref} holds no {GAMES}')
+        return None
+    if edge_games == ref_hash(f'{payload_ref}:{GAMES}', repo):
+        print(f'>> no rolling profiles package: the {edge_ref} games tree is the {payload_ref} one '
+              '(the edge line adds no game over the payload)')
+        return None
+    games = stage_games_ref(edge_ref, work / 'edge-games', repo)
+    revision = edge_revision(edge_ref, work / 'edge-revision', repo)
+    print(f'>> the rolling profiles package (the {edge_ref} games tree)')
+    manifest, path = cut_profiles(games, out, revision=revision, commit=edge_commit, rolling=True,
+                                  manifest_name='profiles-rolling.json')
+    # staged for the cut (half a gigabyte of shader tables), not kept
+    shutil.rmtree(work / 'edge-games', ignore_errors=True)
+    shutil.rmtree(work / 'edge-revision', ignore_errors=True)
     return manifest, path
 
 
@@ -122,6 +255,16 @@ def nuget_packages(target: Path, cache: Path = None):
     return target
 
 
+def strip_bytecode(target: Path):
+    """No __pycache__ / *.pyc in what ships: the build machine's bytecode is for its own interpreter
+    (a Mac's 3.14 is dead weight on the phone's 3.13), and the phone regenerates what it needs on
+    first import. The rootfs's own bytecode is its own affair (it matches its interpreter)."""
+    for p in sorted(target.rglob('__pycache__'), reverse=True):
+        if p.is_dir(): shutil.rmtree(p, ignore_errors=True)
+    for p in target.rglob('*.pyc'):
+        p.unlink(missing_ok=True)
+
+
 def wheels(target: Path, cache: Path = None):
     """The Python modules, as the aarch64 wheels for the rootfs's Python (3.13).
     A copy in the cache is used when there is one: the download needs the network."""
@@ -129,6 +272,7 @@ def wheels(target: Path, cache: Path = None):
     if cache and cache.exists():
         print(f'>> the Python modules (from {cache})')
         shutil.copytree(cache, target)
+        strip_bytecode(target)
         return target
     print('>> the Python modules (aarch64 wheels for Python 3.13)')
     tmp = Path(str(target) + '.tmp')
@@ -145,13 +289,14 @@ def wheels(target: Path, cache: Path = None):
         with zipfile.ZipFile(wheel) as z: z.extractall(target)
         print(f'   {wheel.name}')
     shutil.rmtree(tmp, ignore_errors=True)
+    strip_bytecode(target)
     return target
 
 
 # The programs outside the rootfs that the closure needs: the build tools and the C# tools. They are Linux
 # binaries too, and the libraries they want are the rootfs's.
 ROOTFS_EXT = ['toolchain/clang/bin/clang', 'toolchain/clang/bin/ld.lld', 'toolchain/clang/bin/llvm-strip',
-              'toolchain/bin/glslc', 'tool/nxnative/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate',
+              'toolchain/bin/glslc',
               'tool/tools/nx_extract/nx_extract', 'tool/tools/dmsh_xlate/dmsh_xlate']
 
 
@@ -301,6 +446,71 @@ def app_version() -> str:
     return m.group(1) if m else ''
 
 
+# The engine's sub-agent extension (@tintinweb/pi-subagents) and the wait path of its get_subagent_result
+# tool: that wait has no end, and the tool's own answer tells the model to use it ("Use wait: true or check
+# back later"). A session that asks for the result of a running agent is then held for as long as that agent
+# runs: the player cannot talk to the assistant meanwhile, and every step the agent takes shows up as a tool
+# call of that session. A session that started at 22:03 on 2026-11-25 sat in that wait for 38 minutes.
+#
+# The wait goes, and the tool answers at once: the agent keeps running, and its summary is posted into the
+# conversation when it is done - the flow the engine was built for (the completion notification), with the
+# wait as the alternative. The tool serves top-level agents only (the engine's own guard above the wait says
+# so); a nested agent's own tools are a different implementation, in another file, and are left alone.
+#
+# The patch is an edit of the engine's own file, so it has to stop the build when the file does not look the
+# way this expects: an engine that changed under it would ship the old behaviour silently.
+SUBAGENT_PATCHES = (
+    (
+        '            wait: Type.Optional(Type.Boolean({\n'
+        '                description: "If true, wait for the agent to complete before returning. Default: false.",\n'
+        '            })),\n',
+        '',
+    ),
+    (
+        '            // Wait for completion if requested. Cancellation stops only this tool\n'
+        '            // call; the background agent keeps running and remains unconsumed so its\n'
+        '            // completion notification can still be delivered.\n'
+        '            // Queued agents have no promise yet (it\'s created when the queue starts\n'
+        '            // them), so poll until they leave the queue, then await like a running one.\n'
+        '            if (params.wait && (record.status === "running" || record.status === "queued")) {\n'
+        '                while (record.status === "queued") {\n'
+        '                    await abortable(new Promise((resolve) => setTimeout(resolve, QUEUE_WAIT_POLL_MS)), signal);\n'
+        '                }\n'
+        '                if (record.promise)\n'
+        '                    await abortable(record.promise, signal);\n'
+        '            }\n',
+        '            // nx2a: there is no wait here. This tool answers at once, so a session that asks\n'
+        '            // for the result of a running agent gets its status instead of being held until the\n'
+        '            // agent is done - the player could not talk to the assistant meanwhile, and every step\n'
+        '            // the agent took showed up as a tool call of that session. The agent keeps running,\n'
+        '            // and its summary is posted into the conversation when it is done.\n',
+    ),
+    (
+        '                output += "Agent is still running. Use wait: true or check back later.";',
+        '                output += "Agent is still running. Do not wait for it: answer with what you have and end your turn - its summary is posted into this conversation when it is done.";',
+    ),
+)
+
+
+def patch_engine_subagents(runtime: Path) -> None:
+    """The engine's sub-agent extension: get_subagent_result must not hold a session.
+
+    See SUBAGENT_PATCHES for what the wait does and why it goes. Every patch has to match exactly
+    once: a file that moved under this stops the build instead of shipping the old behaviour."""
+    path = runtime / 'extensions' / 'pi-subagents' / 'dist' / 'index.js'
+    if not path.is_file():
+        raise SystemExit('android-apk: the engine carries no sub-agent extension (pi-subagents is missing)')
+    text = path.read_text(encoding='utf-8')
+    for old, new in SUBAGENT_PATCHES:
+        found = text.count(old)
+        if found != 1:
+            raise SystemExit(
+                'android-apk: the engine\'s sub-agent extension does not look the way the patch expects '
+                f'({found} matches for "{old.strip()[:70]}") - the engine changed: the patch has to be read again')
+        text = text.replace(old, new)
+    path.write_text(text, encoding='utf-8')
+
+
 def stage_engine(package: Path, out: Path) -> dict:
     """The engine out of its package: checked against the package's own manifest, then unpacked where the
     environment's archive takes it (agent/runtime).
@@ -349,6 +559,7 @@ def stage_engine(package: Path, out: Path) -> dict:
     binary.chmod(0o755)
     if not os.access(binary, os.X_OK):
         raise SystemExit('android-apk: the engine binary is not executable')
+    patch_engine_subagents(target)
     print(f'   the engine {version} ({package.stat().st_size / 2**20:.1f} MB packed, '
           f'{sum(m.file_size for m in zipfile.ZipFile(package).infolist()) / 2**20:.0f} MB unpacked)')
     return manifest
@@ -477,6 +688,41 @@ def payload_manifest(apk: Path, size: int, modules) -> None:
     (apk / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 
 
+def edge_config(apk: Path, given: str = '', base: str = 'HEAD', edge: str = 'arm-quick'):
+    """The global edge config (configs/edge) in the app's assets: the shared core of the edge ref over
+    this build's tree, generated from the two refs (devtools/build_edge_config.py). The app seeds it
+    into files/configs/edge on the first start, so the build core picker has an edge entry.
+
+    The base is the ref the payload's tool tree is staged from - this checkout (HEAD) by default, the
+    --payload-ref otherwise - because the config's base refs are compared against that tree on the
+    phone. A checkout without the refs (CI's tag checkout has no branches) ships no edge config: the
+    app reads a missing one as 'no edge', not as an error. A generation that fails with the refs there
+    stops the build - a broken config must not ship. --edge-config hands in a folder generated earlier
+    instead."""
+    target = apk / 'configs' / 'edge'
+    if given:
+        src = Path(given)
+        if not (src / 'manifest.json').is_file():
+            raise SystemExit(f'android-apk: {src} holds no edge config (no manifest.json)')
+        shutil.copytree(src, target)
+        print(f'>> the edge config (from {src})')
+        return
+    spec = importlib.util.spec_from_file_location('build_edge_config', REPO / 'devtools/build_edge_config.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    for ref in (base, edge):
+        if subprocess.run(['git', '-C', str(REPO), 'rev-parse', '--verify', '--quiet', ref],
+                          capture_output=True).returncode:
+            print(f'>> no edge config: the {ref} ref is not in this checkout '
+                  '(a tag checkout has no branches; the app treats a missing edge config as "no edge")')
+            return
+    man = mod.generate(REPO, base, edge, target, skip_empty=True)
+    if man is None:
+        # the build's tree IS the edge ref (a build on the edge branch): main already is the edge,
+        # an empty config would only be noise in the picker
+        print('>> no edge config in the assets')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', required=True, help="the working tree: the tool's tree is staged there")
@@ -485,6 +731,14 @@ def main():
     ap.add_argument('--payload', default='')
     ap.add_argument('--toolchain', default='')
     ap.add_argument('--cache', default='')
+    ap.add_argument('--edge-config', default='', help='a ready-made configs/edge folder (default: generate it from the refs)')
+    ap.add_argument('--payload-ref', default='',
+                    help='stage the tool tree (porter/, nxnative/, phone_tools/) and the game profiles from this ref '
+                         '(git archive) instead of the checkout: the APK\'s payload is the frozen trunk even when the '
+                         'build runs on the edge line')
+    ap.add_argument('--edge-ref', default='arm-quick',
+                    help='the ref the edge config carries over the payload (default: %(default)s; a release build '
+                         'passes HEAD, the tag itself)')
     ap.add_argument('--no-wheels', action='store_true')
     a = ap.parse_args()
     out = Path(a.out); apk = Path(a.apk_out)
@@ -499,19 +753,36 @@ def main():
     shutil.rmtree(apk, ignore_errors=True)
     apk.mkdir(parents=True)
 
+    # the overlay's pixel font (front_android.c asset('font/ui.bin'), upstream pipeline.ui_font_assets): without it
+    # the pause menu draws Latin-1 only and the Chinese/Japanese/Korean labels come out as boxes
+    font_d = REPO / 'nxnative/dm/third_party/fusion-pixel-font'
+    ui_font = font_d / 'fusion-pixel-12px-proportional-zh_tw.nxpf'
+    if not ui_font.is_file(): raise SystemExit(f'{ui_font} is missing (the overlay menu would draw Chinese as boxes)')
+    (apk / 'font').mkdir(parents=True)
+    shutil.copyfile(ui_font, apk / 'font/ui.bin')
+    for lic in sorted(p for p in font_d.rglob('*.txt')):
+        dst = apk / 'font' / lic.relative_to(font_d).as_posix()
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(lic, dst)
+
     payload = Path(a.payload) if a.payload else cache / 'payload-arm64.tar.gz'
     if not payload.exists(): raise SystemExit(f'{payload} is missing (fetch it from the nixport payload release)')
 
     tool = out / 'tool'
     (tool / 'tools').mkdir(parents=True, exist_ok=True)
+    # The tool tree's source: the checkout, or a ref (--payload-ref: the frozen trunk the APK's payload is
+    # staged from, while the build itself runs on the edge line). The staging holds the ref's porter/,
+    # nxnative/ and phone_tools/; its games folder feeds the profiles package below. It goes once the
+    # profiles are cut - the tool tree itself never holds the profiles (copy_tree leaves them out).
+    ref_tree = stage_ref(a.payload_ref, out / 'ref-tree') if a.payload_ref else None
+    tree_src = ref_tree if ref_tree else REPO
     for name in KEEP:
-        src = REPO / name
-        if not src.exists(): continue
-        copy_tree(src, tool / name, skip=TOOL_SKIP)
+        if not (tree_src / name).exists(): continue
+        copy_tree(tree_src / name, tool / name, skip=TOOL_SKIP)
     # the phone's own tools (phone_tools/): they travel with the app, in the tool tree's tools folder, so the
     # assistant finds them at $NX2A_REPO/tools/<name>.py without looking for them
-    if (REPO / 'phone_tools').is_dir():
-        copy_tree(REPO / 'phone_tools', tool / 'tools', skip=TOOL_SKIP)
+    if (tree_src / 'phone_tools').is_dir():
+        copy_tree(tree_src / 'phone_tools', tool / 'tools', skip=TOOL_SKIP)
     # The static embedding model of the local search (phone_tools/memory_search.py): 5.6 MB, built on the
     # computer from the public corpus and published as a release of the public distribution
     # repository (zFitness/public-dist). Fetch it with devtools/fetch_memory_model.py before building.
@@ -537,7 +808,8 @@ def main():
     # NOTICE.md says what it covers and who holds the copyright), the index of the third-party components, and the
     # notice of the app's own license. The third-party licenses of the vendored code travel with it, in their own
     # directories.
-    for src, dst in (('LICENSE', 'LICENSE'), ('NOTICE.md', 'NOTICE.md'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md'), ('android/NOTICE.md', 'android/NOTICE.md')):
+    for src, dst in (('LICENSE', 'LICENSE'), ('NOTICE.md', 'NOTICE.md'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md'), ('android/NOTICE.md', 'android/NOTICE.md'),
+                     ('nxnative/dm/android/gfx_vk_lsfg-LICENSE.txt', 'nxnative/dm/android/gfx_vk_lsfg-LICENSE.txt')):
         d = tool / dst; d.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(REPO / src, d)
     # the C# tools are built on the phone: the NuGet packages they restore have to be there (no network)
     nuget_packages(tool / 'nxnative' / 'dm' / 'tools' / 'nx_extract', cache / 'nuget')
@@ -581,8 +853,26 @@ def main():
     # with the receipt of what they imported, so the app can say whether there is a newer package - no version
     # rule, no nagging.
     print('>> the game profiles package')
-    profiles_manifest, profiles_zip = cut_profiles(REPO / 'nxnative/dm/games', profiles_out(cache))
+    # the profiles come from the same tree as the tool tree: the main-channel APK lists the trunk's games,
+    # not the edge line's new ones
+    revision = tree_src / 'porter/revision.py'
+    profiles_manifest, profiles_zip = cut_profiles(tree_src / 'nxnative/dm/games', profiles_out(cache),
+                                                   revision=revision if revision.is_file() else None)
     (apk / 'profiles.json').write_text(json.dumps(profiles_manifest, indent=2) + '\n')
+    if ref_tree:
+        shutil.rmtree(ref_tree)   # staged for the cut (half a gigabyte of shader tables), not kept
+
+    # The rolling profiles package: the edge line's games tree as a second zip. The edge config carries
+    # no game profiles (devtools/build_edge_config.py), so a game the edge line adds reaches the player
+    # only through this package; the APK's own manifest (above) stays the frozen one's, the main
+    # channel's list. A dev build or a main release skips it (the rolling tree would be the frozen one).
+    cut_rolling_profiles(a.payload_ref, a.edge_ref, profiles_out(cache), out)
+
+    # The global edge config: a loose asset (not part of the archive - the app reads it with the asset
+    # manager and seeds it into files/configs), and small (the code diff's size), so it travels in
+    # every build, --no-payload ones included (the Gradle side generates the same folder for those).
+    # Its base is the payload's source: the config's base refs are compared against the phone's tool tree.
+    edge_config(apk, a.edge_config, base=a.payload_ref or 'HEAD', edge=a.edge_ref)
 
     size = payload_archive(out, apk)
     payload_manifest(apk, size, MODULES if not a.no_wheels else [])

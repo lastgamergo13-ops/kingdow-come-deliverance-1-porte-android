@@ -15,12 +15,7 @@
 double dm_log_elapsed(void);   // defined in dm/host/main.c
 // One line at a time: LOG is called from guest threads and from the replay/present threads at once, and two stdio calls per line let another
 // thread's text land in the middle of this one. flockfile keeps it whole without formatting into a buffer (a guest thread's stack can be 8 KB)
-#ifdef DM_ANDROID
-void qa_log_record(double t, const char *fmt, ...) __attribute__((weak, format(printf, 2, 3)));
-#define LOG(...) do { double _dmt = dm_log_elapsed(); flockfile(stderr); fprintf(stderr, "[dm] %9.3fs ", _dmt); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); funlockfile(stderr); if (qa_log_record) qa_log_record(_dmt, __VA_ARGS__); } while (0)
-#else
 #define LOG(...) do { flockfile(stderr); fprintf(stderr, "[dm] %9.3fs ", dm_log_elapsed()); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); funlockfile(stderr); } while (0)
-#endif
 #define die(...) do { LOG("FATAL " __VA_ARGS__); abort(); } while (0)
 
 // Object-format differences for inline assembly and registration tables (Android port: ELF instead of Mach-O).
@@ -68,6 +63,7 @@ typedef struct {
     uint64_t image_size, file_image_len, patch_len;   // only with the patch area before the base: whole image (with bss and key page), length of the image part of the file, patch area length
     char build_id[33];         // First 16 bytes of the NSO build ID (hex); empty for older build outputs
     unsigned key_idx[4];       // key page index of each thread slot (K18, KTLS, KTLR, KGATE)
+    int32_t *tpbase; unsigned ntpbase;   // DM_TSD_LINUX: patch offsets of every site's tp-base ADDI; the loader bakes the IE-TLS slot offset into the imm12. Signed: a FAR module's patch area sits before the base (patch_off < 0), so its sites have negative offsets -- as uint32_t the first site of TMNT's 145 MB main read at base + 0xFE000008 and crashed the host at load
     const Elf64_Dyn *dyn;
     const Elf64_Sym *symtab;
     const char *strtab;
@@ -91,10 +87,20 @@ static inline const char *dm_main_build(void) { for (int i = 0; i < g_nmod; i++)
 // Four thread-local slots: K18 = the Switch's x18, KTLS = tpidr_el0, KTLR = tpidrro_el0 (ThreadLocalRegion), KGATE = host gate entry; the actual key numbers are written into the key page by the loader
 extern pthread_key_t g_key18, g_keytls, g_keytlr, g_keygate;
 // The guest thread slots the rewritten code reads (patch_nso.py emit_tp): Darwin TSD keys on Apple; on Android the keys are indices into a per-thread
-// block whose address bionic's TLS_SLOT_APP holds (tpidr_el0[2]), see loader.c
-#if defined(__APPLE__)
+// block whose address bionic's TLS_SLOT_APP holds (tpidr_el0[2]), see loader.c. DM_TSD_APPLE (the linux build, DM_TARGET=apple): pthread keys work on
+// glibc too — the rewritten module's tp-relative reads are the part that needs its own mode (patch_nso.py), not this side.
+#if defined(__APPLE__) || defined(DM_TSD_APPLE)
 #define dm_tsd_set(k, v) pthread_setspecific((k), (v))
 #define dm_tsd_get(k) pthread_getspecific(k)
+#elif defined(DM_TSD_LINUX)
+// 直读 loader 的 IE-TLS 复刻块（loader.c 定义 dm_slots[512]：每线程的 Horizon TLS 布局复刻；key page 存 key*8，
+// SDK 经缓存基址的固定偏移访问与 key 槽都落在同一数组，永不触碰 glibc 自己的 TCB 字段）
+extern _Thread_local uint64_t dm_slots[512];
+enum { DM_TSD_TRACE = 1 };   // DM_TRACETLS: area switches go through the traced setters in loader.c
+void dm_tsd_set_traced(int k, uint64_t v);
+uint64_t dm_tsd_get_traced(int k);
+#define dm_tsd_set(k, v) dm_tsd_set_traced((int)(k), (uint64_t)(uintptr_t)(v))
+#define dm_tsd_get(k) dm_tsd_get_traced((int)(k))
 #else
 void dm_tsd_set(pthread_key_t k, const void *v);
 void *dm_tsd_get(pthread_key_t k);
@@ -117,7 +123,8 @@ uint64_t gate_dispatch(uint64_t ret_addr, uint64_t *regs);
 // Observation gates (rewriter OBS tables in the profiles' patches.py, applied by patch_nso.py; numbering matches): read-only callbacks, called on a gate hit once attached
 enum { OBS_MOVIE_RING_LINK = 19, OBS_MOVIE_RING_UNLINK = 20,   // Metroid Dread 2.1.0's movie request ring (hle_movie.c)
        OBS_UE_MALLOC = 21,                                       // DRAGON QUEST VII Reimagined 1.2.0: Unreal's allocator object just made (hle_uemalloc.c)
-       OBS_MAX = 22 };
+       OBS_UE_MALLOC_X0 = 22,                                    // DRAGON QUEST III HD-2D Remake 1.1.2: the allocator object in x0 at the caller's store of GMalloc (hle_uemalloc.c)
+       OBS_MAX = 23 };
 void gate_obs_set(int id, void (*fn)(const uint64_t *regs));
 int gate_obs_present(int id);
 uint64_t now_ns(void);
@@ -157,16 +164,6 @@ void dm_guest_write_prep_register(void (*fn)(void *addr, size_t len));
 void dm_res_report_register(void (*fn)(uint32_t tick, const char *why));   // Resource count callback (registered by the graphics layer): called every 250 ticks, when the loading screen has been dismissed, and on exit when the record is full
 void (*dm_res_report_cb(void))(uint32_t tick, const char *why);   // Get the registered resource count callback (null if not registered)
 void dm_guest_write_prepare(void *addr, size_t len);
-// Cheats (hle_cheats.c): Atmosphère-format cheat files applied to the running game (the folder the app names:
-// the app's own cheats/ folder, where the file it downloaded from the community library lies)
-// void dm_cheats_init(void);   // at start (main.c): loads the file of the running build from the folder DM_CHEATS names
-// void dm_cheats_present(void);   // per presented frame (hle_nvn.c): runs the enabled cheats once
-// int dm_cheats_open(const char *dir);   // load the cheats of the running build from that folder: the entries (0 = no file of this build)
-// void dm_cheats_close(void);   // drop the loaded cheats
-// const char *dm_cheats_build(void);   // the build ID the cheat files are named by (the first 16 hex digits of main's, upper case)
-// int dm_cheats_count(void);   // the entries the player can switch
-// int dm_cheats_row(int i, const char **name, int *on, const char **why);   // one entry: its name, whether it is on, why it cannot run ("" when it can)
-// int dm_cheats_set(int i, int on);   // switch it (1 = done, -1 = it cannot run, 0 = no such entry)
 // A cheat that writes the game's code (loader.c dm_module_code_write): the host opens the write bit on the pages it
 // needs, writes, and flushes the instruction cache so the other cores run the new code. The execution bit never goes
 // off: a thread that is executing there would fault (SIGSEGV) and take the game with it. 1 = written, 0 = refused
@@ -175,14 +172,6 @@ int dm_module_code_write(module_t *m, uint64_t off, const void *src, size_t len)
 int dm_module_write(module_t *m, uint64_t off, const void *src, size_t len);
 // Does the range [off, off+len) touch a place the rewriter changed or hooked? 1 = yes: a cheat must not write there
 int dm_module_avoided(module_t *m, uint64_t off, uint64_t len);
-void dm_cheats_init(void);
-void dm_cheats_present(void);
-int dm_cheats_open(const char *dir);
-void dm_cheats_close(void);
-const char *dm_cheats_build(void);
-int dm_cheats_count(void);
-int dm_cheats_row(int i, const char **name, int *on, const char **why);
-int dm_cheats_set(int i, int on);
 // Graphics lifecycle (hle_nvn.c): on=1 suspends (afterwards submit / present block, and in-flight GPU work is drained before returning), on=0 resumes; called by the iOS front end when entering and leaving the background
 void dm_gfx_suspend(int on);
 void dm_movie_hold(int on);   // hle_movie.c: the game is held (background, pause menu); the time held is no movie decoder's idle time (md_tail)

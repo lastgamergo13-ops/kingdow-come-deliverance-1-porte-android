@@ -47,17 +47,15 @@ import com.nx.android.agent.ui.AgentSettingsSection
 import com.nx.android.agent.ui.AgentSettingsViewModel
 import com.nx.android.feature.updates.UpdateViewModel
 import com.nx.android.data.AppLocale
-import com.nx.android.data.DevSync
 import com.nx.android.domain.drivers.Driver
 import com.nx.android.domain.drivers.DriverRepository
-import com.nx.android.data.LosslessDll
 import com.nx.android.app.AppActions
 import com.nx.android.core.ui.LocalAppLocale
 import com.nx.android.core.ui.components.ActionRow
 import com.nx.android.core.ui.components.ChoiceRow
-import com.nx.android.core.ui.components.CheatsHint
-import com.nx.android.core.ui.components.CheatsRow
 import com.nx.android.core.ui.components.CloseIcon
+import com.nx.android.core.ui.components.FirmwareHint
+import com.nx.android.core.ui.components.FirmwareRow
 import com.nx.android.core.ui.components.Hint
 import com.nx.android.core.ui.components.InfoRow
 import com.nx.android.core.ui.components.NoteRow
@@ -86,7 +84,7 @@ import java.io.File
  * 展开，右边自己滚；分区换了，右边的滚动位置回到顶上。
  *
  * 设置的内容还是原来那些：环境的状态与准备/重置、prod.keys 的路径、Vulkan 驱动（装/删/
- * 下载/导入）、帧生成的 Lossless.dll、版本与检查更新、界面语言、重跑引导。每一项占一行
+ * 下载/导入）、版本与检查更新、界面语言、重跑引导。每一项占一行
  * （见 `ui/components/SettingsRows.kt` 的行）。日志不在这里：构建那一次的在构建页该次任务
  * 的详情里，游戏的在游戏详情抽屉的「分享日志」里。存储占用是第五个分区（见
  * `ui/settings/StorageSection.kt`）：它只报数字。
@@ -100,7 +98,7 @@ enum class SettingsSection(@StringRes val title: Int) {
     ENVIRONMENT(R.string.env_section),
     STORAGE(R.string.set_section_storage),
     DRIVERS(R.string.driver_section),
-    DISPLAY(R.string.set_section_display),
+    BUILD_CORES(R.string.set_section_build_cores),
     AGENT(R.string.set_section_agent),
     ABOUT(R.string.set_section_about),
 }
@@ -111,7 +109,7 @@ fun SettingsScreen(ob: OnboardingState, build: EnvBuildState, drivers: List<Driv
                    actions: AppActions, onRequest: (PickerRequest) -> Unit,
                    onDrivers: () -> Unit,
                    section: SettingsSection, onSelectSection: (SettingsSection) -> Unit,
-                   onClose: () -> Unit, navActive: Boolean = false) {
+                   onClose: () -> Unit, onOpenCommunity: () -> Unit = {}, navActive: Boolean = false) {
     val scroll = rememberPageScroll()
     LaunchedEffect(section) { scroll.scrollTo(0) }
     BackHandler { onClose() }
@@ -154,8 +152,8 @@ fun SettingsScreen(ob: OnboardingState, build: EnvBuildState, drivers: List<Driv
                     when (section) {
                         SettingsSection.ENVIRONMENT -> EnvironmentSection(ob, build, actions, onRequest)
                         SettingsSection.STORAGE -> StorageSection(storageViewModel)
+                        SettingsSection.BUILD_CORES -> BuildCoresSection(onOpenCommunity = onOpenCommunity)
                         SettingsSection.DRIVERS -> DriversSection(drivers, driverRepository, actions, onRequest, onDrivers)
-                        SettingsSection.DISPLAY -> DisplaySection(actions, onRequest)
                         SettingsSection.AGENT -> AgentSettingsSection(agentViewModel)
                         SettingsSection.ABOUT -> AboutSection(ob, update, actions)
                     }
@@ -214,17 +212,16 @@ private fun EnvironmentSection(ob: OnboardingState, build: EnvBuildState, action
         enabled = !build.running,
     ) { ob.unpack() }
     KeysRow(actions, onRequest)
-    // 金手指：玩家导入的一份（App 不带金手指：社区的 Atmosphère 文件由玩家自己导入）
-    CheatsRow(
-        games = actions.cheatGames(),
-        files = actions.cheatFiles(),
+    // 固件：整机级的一份（可选）。导入 zip 解到 App 的私有目录，移植时统一带给移植器
+    FirmwareRow(
+        imported = actions.firmware(),
         onImport = {
-            onRequest(PickerRequest(PickerMode.FILE, setOf("zip"), null, locale.str(R.string.cheats_pick),
-                onPicked = { f -> actions.onImportCheats(f) }))
+            onRequest(PickerRequest(PickerMode.FILE, setOf("zip"), null, locale.str(R.string.fw_pick),
+                onPicked = { f -> actions.onImportFirmware(f) }))
         },
-        onClear = { actions.onClearCheats() },
+        onClear = { actions.onClearFirmware() },
     )
-    CheatsHint()
+    FirmwareHint()
 }
 
 /** prod.keys 的路径行：状态点 + 路径 + 修改 */
@@ -292,35 +289,6 @@ private fun DriversSection(drivers: List<Driver>, repository: DriverRepository, 
     NoteRow(stringResource(R.string.driver_installed_hint))
 }
 
-/**
- * 画面：帧生成（Lossless.dll）。设备级的一次性配置，状态以私有副本为准，
- * 选择后校验并复制（不内置、不下载）。
- */
-@Composable
-private fun DisplaySection(actions: AppActions, onRequest: (PickerRequest) -> Unit) {
-    val locale = LocalAppLocale.current
-    val context = LocalContext.current
-    var model by remember { mutableStateOf(LosslessDll.ensure(context)?.absolutePath) }
-
-    SubtitleRow(stringResource(R.string.fg_section))
-    // 一行：状态 + 一个动作（挑一个装上，或换一个）。没有「重新发现」那个按钮：
-    // 私有副本在每次进游戏前、每次进这一区时都会自己刷新一遍。
-    InfoRow(
-        title = "Lossless.dll",
-        note = if (model != null) stringResource(R.string.fg_ready, model!!) else stringResource(R.string.fg_not_found),
-        trailing = {
-            QuietButton(stringResource(if (model != null) R.string.common_change else R.string.common_choose), onClick = {
-                onRequest(PickerRequest(PickerMode.FILE, emptySet(), null, locale.str(R.string.fg_choose), onPicked = { f ->
-                    if (LosslessDll.install(context, f)) {
-                        model = LosslessDll.ensure(context)?.absolutePath
-                        actions.onToast(locale.str(R.string.fg_ready_short))
-                    } else actions.onToast(locale.str(R.string.fg_not_a_dll))
-                }))
-            })
-        },
-    )
-    NoteRow(stringResource(R.string.fg_hint))
-}
 
 /**
  * 关于：版本号（点一下去 GitHub 仓库）、检查更新、界面的语言、重跑引导。

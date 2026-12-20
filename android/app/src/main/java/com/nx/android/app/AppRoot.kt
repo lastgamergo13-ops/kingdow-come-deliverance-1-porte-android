@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
@@ -48,12 +49,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -90,7 +91,6 @@ import com.nx.android.core.ui.theme.NxPalette
 import com.nx.android.core.ui.theme.NxTheme
 import com.nx.android.core.storage.AppPaths
 import com.nx.android.data.AppLocale
-import com.nx.android.data.PadPlayers
 import com.nx.android.data.PrefsStore
 import com.nx.android.data.StorageVolumes
 import com.nx.android.domain.EnvCheck
@@ -106,6 +106,7 @@ import com.nx.android.agent.ui.AgentScreen
 import com.nx.android.feature.builds.BuildsRoute
 import com.nx.android.feature.builds.SupportedGamesOverlay
 import com.nx.android.feature.builds.BuildsViewModel
+import com.nx.android.feature.community.CommunityRoute
 import com.nx.android.feature.drivers.DriverRoute
 import com.nx.android.feature.environment.EnvBuildDialog
 import com.nx.android.feature.environment.EnvBuildViewModel
@@ -138,10 +139,6 @@ import com.nx.android.feature.updates.UpdatePopup
 import com.nx.android.feature.updates.UpdateViewModel
 import com.nx.android.feature.updates.openIssues
 import com.nx.android.feature.updates.openRepo
-import com.nx.android.input.GamepadScan
-import com.nx.android.input.PadAssignment
-import com.nx.android.input.ui.PadCenterController
-import com.nx.android.input.ui.PadCenterScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -155,6 +152,7 @@ import java.util.Locale
 enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
     LIBRARY(R.string.app_tab_library, Icons.Filled.SportsEsports),
     BUILDS(R.string.app_tab_builds, Icons.Filled.Inventory2),
+    COMMUNITY(R.string.app_tab_community, Icons.Filled.Public),
 }
 
 /**
@@ -176,8 +174,8 @@ data class AppActions(
     val onRun: (pack: File, name: String) -> Unit,
     // 攻关修好了之后「去跑一下」：按 title ID 把那一局交到游戏页（门照旧走）
     val onRunByTitleId: (String) -> Unit = {},
-    // 闪退之后的「重新构建」：重建运行库再进一次游戏
-    val onRunRebuild: (pack: File, name: String) -> Unit = { _, _ -> },
+    // 闪退之后的「重新构建」：重建运行库再进一次游戏；config 是点名要用的构建核心（"" = 沿用包记录）
+    val onRunRebuild: (pack: File, name: String, config: String) -> Unit = { _, _, _ -> },
     // 桌面快捷方式：管理下拉里的「发送到桌面」（只对已完成的游戏出现）
     val onSendToDesktop: (GameEntry) -> Unit = { },
     val onToast: (String) -> Unit,
@@ -193,20 +191,11 @@ data class AppActions(
     val firmware: () -> String = { "" },
     val onImportFirmware: (File) -> Unit = {},
     val onClearFirmware: () -> Unit = {},
-    // the cheats: the community's files, imported from a zip into the app's own folder (the app carries none)
-    val cheatGames: () -> Int = { 0 },
-    val cheatFiles: () -> Int = { 0 },
-    val onImportCheats: (File) -> Unit = {},
-    val onClearCheats: () -> Unit = {},
     // the game profiles: the app does not carry them, the player imports a package into their own folder
     val onImportProfiles: (File) -> Unit = {},
     // the file provider: the app's own folders are visible to the file managers (on by default)
     val fileProvider: () -> Boolean = { true },
     val onSetFileProvider: (Boolean) -> Unit = {},
-    // developer auto-sync + direct launch from shared storage (/sdcard/Download/nx2android/dev/)
-    val devAutoSync: () -> Boolean = { false },
-    val onSetDevAutoSync: (Boolean) -> Unit = {},
-    val onDevSyncAndLaunch: () -> Unit = {},
 )
 
 /** The app's root: the guided setup until it is done, the main shell after */
@@ -229,20 +218,17 @@ fun AppRoot(
     actions: AppActions,
     startTab: Int,
     launchBuildId: String,
-    padController: PadCenterController,
     agentSetup: AgentSetup,
     agentState: AgentConversationState,
     pageState: PageStateStore,
-    padCenterOpen: Boolean,
-    onPadCenter: (Boolean) -> Unit,
     // the assistant's full chat page: the portrait room (the activity turns the screen portrait for it);
     // the quick surface — the ball and the side panel — lives inside MainScreen and needs no orientation
     agentFullOpen: Boolean = false,
     onAgentFull: (Boolean) -> Unit = {},
     crash: CrashReport? = null,
     onCrashHandled: () -> Unit = {},
-    /** 导出一局的攻关档案（库页选中的那局） */
-    onExportGamespec: ((String) -> Unit)? = null,
+    /** 导出一局用的构建包（这局不是 main 构建的时候才有） */
+    onExportBuildCore: ((String, String) -> Unit)? = null,
 ) {
     NxTheme {
         // 界面语言：整棵树读同一份资源，玩家在设置里换语言时这里跟着换
@@ -251,26 +237,29 @@ fun AppRoot(
             var driversOpen by remember { mutableStateOf(false) }
             var buildLogId by remember { mutableStateOf("") }
             var envCheckOpen by remember { mutableStateOf(false) }
+            var ossNotice by rememberSaveable { mutableStateOf(false) }
             val ctx = LocalContext.current
             val onboardingViewModel: OnboardingViewModel = hiltViewModel()
             val onboardingUiState by onboardingViewModel.uiState.collectAsStateWithLifecycle()
             val environmentCheckViewModel: EnvironmentCheckViewModel = hiltViewModel()
             val envBuildViewModel: EnvBuildViewModel = hiltViewModel()
+            // 开源声明：引导走完的那一刻弹一次，老用户（早已完成引导）升级后第一次启动也弹；记在 prefs 里，只此一次
+            LaunchedEffect(onboardingUiState.active) {
+                if (!onboardingUiState.active
+                    && prefs.bool(PrefsStore.OB_COMPLETED)
+                    && !prefs.bool(PrefsStore.OSS_NOTICE_SHOWN)
+                ) ossNotice = true
+            }
             Box(Modifier
                 .fillMaxSize()
                 .background(NxPalette.Background)) {
                 if (onboardingUiState.active) {
-                    OnboardingScreen(
-                        onboardingViewModel,
-                        actions,
-                        onLog = { id -> buildLogId = id },
-                        onRequest = { pickerReq = it },
-                    )
+                    OnboardingScreen(onboardingViewModel, actions) { pickerReq = it }
                 } else {
-                    // 这一层之外还盖着东西吗（文件选择器、驱动页、清单）：
+                    // 这一层之外还盖着东西吗（文件选择器、驱动页、清单、开源声明）：
                     // 盖着的时候手柄的键不落到里面的页面上
                     val outerOverlayOpen = pickerReq != null || driversOpen ||
-                            buildLogId.isNotEmpty() || envCheckOpen
+                            buildLogId.isNotEmpty() || envCheckOpen || ossNotice
                     MainScreen(
                         prefs,
                         locale,
@@ -283,12 +272,9 @@ fun AppRoot(
                         actions,
                         startTab,
                         launchBuildId,
-                        padController = padController,
                         agentSetup = agentSetup,
                         agentState = agentState,
                         pageState = pageState,
-                        padCenterOpen = padCenterOpen,
-                        onPadCenter = onPadCenter,
                         agentFullOpen = agentFullOpen,
                         onAgentFull = onAgentFull,
                         outerOverlayOpen = outerOverlayOpen,
@@ -298,7 +284,7 @@ fun AppRoot(
                                 onEnvCheck = { envCheckOpen = true },
                         crash = crash,
                         onCrashHandled = onCrashHandled,
-                        onExportGamespec = onExportGamespec,
+                        onExportBuildCore = onExportBuildCore,
                     )
                 }
             val volumes = remember(ctx, locale.mode) { StorageVolumes.list(ctx, locale) }
@@ -450,9 +436,48 @@ fun AppRoot(
                         latestLength = { actions.buildLogLength(buildLogId) },
                     )
                 }
+                // 开源声明：盖在最后面，玩家先看到它
+                if (ossNotice) {
+                    OpenSourceNoticeDialog(
+                        onClose = {
+                            ossNotice = false
+                            prefs.put(PrefsStore.OSS_NOTICE_SHOWN, true)
+                        },
+                        onRepo = {
+                            openRepo(ctx)
+                            ossNotice = false
+                            prefs.put(PrefsStore.OSS_NOTICE_SHOWN, true)
+                        },
+                    )
+                }
             }
         }
     }
+}
+
+/**
+ * 开源声明：这个软件是自由软件（GPL-3.0-or-later），源码在 GitHub 上；花钱买到的请联系卖家退款。
+ *
+ * 它只出现一次：记在 prefs 里，关掉就不再出现。
+ */
+@Composable
+private fun OpenSourceNoticeDialog(onClose: () -> Unit, onRepo: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.oss_notice_title), fontWeight = FontWeight.Bold) },
+        text = { Text(stringResource(R.string.oss_notice_body)) },
+        confirmButton = {
+            TextButton(onClick = onClose) {
+                Text(
+                    stringResource(R.string.oss_notice_ok),
+                    color = NxPalette.Building
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onRepo) { Text(stringResource(R.string.oss_notice_repo)) }
+        },
+    )
 }
 
 @Composable
@@ -461,12 +486,9 @@ fun MainScreen(
     onboarding: OnboardingState, envBuild: EnvBuildState, drivers: DriverRepository,
     environmentSetup: EnvironmentSetup, actions: AppActions, startTab: Int,
     launchBuildId: String,
-    padController: PadCenterController,
     agentSetup: AgentSetup,
     agentState: AgentConversationState,
     pageState: PageStateStore,
-    padCenterOpen: Boolean,
-    onPadCenter: (Boolean) -> Unit,
     agentFullOpen: Boolean = false,
     onAgentFull: (Boolean) -> Unit = {},
     outerOverlayOpen: Boolean = false,
@@ -476,8 +498,8 @@ fun MainScreen(
     onEnvCheck: () -> Unit,
     crash: CrashReport? = null,
     onCrashHandled: () -> Unit = {},
-    /** 导出一局的攻关档案（库页选中的那局） */
-    onExportGamespec: ((String) -> Unit)? = null,
+    /** 导出一局用的构建包（这局不是 main 构建的时候才有） */
+    onExportBuildCore: ((String, String) -> Unit)? = null,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(startTab) }
     // 设置是一整页，盖住顶栏与下面的页面：从顶栏的设置图标进来，关掉才回到底下的页面
@@ -498,18 +520,15 @@ fun MainScreen(
     // 档案的处理弹窗：在线更新还是本地导入。构建页的「去导入」叫醒它。
     // 它盖住整屏，所以画在这一层（页面里画的遮罩只盖得到顶栏下面那一条缝）
     var profilesOpen by remember { mutableStateOf(false) }
+    val padCtx = LocalContext.current
     // The list of the games the porter knows: a full cover too (the top bar is under it), and the
     // builds page only reports the intent — a cover drawn in the page covers the strip under the top bar
     var gameListOpen by remember { mutableStateOf(false) }
-    // 手柄中心：从顶栏的手柄按钮进来，盖住整屏（跟设置页一样）。开着不开着是活动那边
-    // 的一份（分发层也要知道：手柄的键该进中心还是进页面）
-    val padDevices by GamepadScan.devices.collectAsStateWithLifecycle()
-    val padCtx = LocalContext.current
     val lib = library
     // 手柄导航归谁：谁在最上面，谁拿走手柄。
-    // 手柄中心开着的时候，手柄的键进中心（活动层就不发了），外面还盖着东西的时候也一样。
+    // 外面盖着东西的时候（设置页、资料库、档案面板），手柄的键就不发给这一层。
     val navHost = when {
-        outerOverlayOpen || padCenterOpen || profilesOpen || gameListOpen -> NavHost.NONE
+        outerOverlayOpen || profilesOpen || gameListOpen -> NavHost.NONE
         agentFullOpen -> NavHost.AGENT
         settingsOpen -> NavHost.SETTINGS
         faqOpen -> NavHost.FAQ
@@ -520,8 +539,8 @@ fun MainScreen(
     // 肩键切页签：页签的状态在这一层，所以切页也在这里做（浮层开着时不切）。
     OnNavKey(enabled = navHost == NavHost.LIBRARY) { key ->
         when (key) {
-            NavKey.TabLeft -> tab = Tab.LIBRARY.ordinal
-            NavKey.TabRight -> tab = Tab.BUILDS.ordinal
+            NavKey.TabLeft -> tab = (tab - 1).coerceAtLeast(0)
+            NavKey.TabRight -> tab = (tab + 1).coerceAtMost(Tab.entries.lastIndex)
             else -> {}
         }
     }
@@ -559,8 +578,6 @@ fun MainScreen(
                 onImportPack = { importPackHelp = true },
                 onSettings = { settingsOpen = true },
                 onFaq = { faqOpen = true },
-                padCount = padDevices.size,
-                onOpenPadCenter = { onPadCenter(true) },
                 chip = environmentCheckUiState.chip,
                 onChip = onEnvCheck,
             )
@@ -604,7 +621,16 @@ fun MainScreen(
                         // The list of the games covers the whole screen too: it is drawn here, not in the page
                         onOpenGameList = { gameListOpen = true },
                         onOpenAgent = { agentPanelOpen = true },
+                        onOpenSettings = { settingsOpen = true },
+                        onManageBuildCores = {
+                            settingsSection = SettingsSection.BUILD_CORES
+                            settingsOpen = true
+                        },
                         agentVisible = agentReady,
+                    )
+
+                    Tab.COMMUNITY -> CommunityRoute(
+                        onGoBuilds = { tab = Tab.BUILDS.ordinal },
                     )
                 }
             }
@@ -626,6 +652,7 @@ fun MainScreen(
             panelFile.value?.let { f ->
                 GameDetailRoute(
                     lib, port, f, installedDrivers, actions,
+                    onExportBuildCore = onExportBuildCore,
                     onGoBuilds = {
                         buildsViewModel.setTarget(lib.buildsTarget); tab = Tab.BUILDS.ordinal
                     }, onRequest = onRequest,
@@ -656,15 +683,6 @@ fun MainScreen(
                 onDismiss = { profilesOpen = false; environmentCheckViewModel.cancelPackageUpdate() },
             )
         }
-        // 手柄中心：盖住整屏（顶栏也在下面），关掉才回到底下的页面
-        if (padCenterOpen) {
-            PadCenterScreen(
-                controller = padController,
-                onClose = { onPadCenter(false) },
-                // 谁玩谁：全局一份配置（所有游戏共用；库页可见时本来也没有游戏在跑）
-                assignment = remember { PadPlayers(padCtx, PadPlayers.GLOBAL).load() },
-            )
-        }
         // 设置页：盖住整屏（顶栏也在下面），关掉才回到底下的页面
         if (settingsOpen) {
             SettingsScreen(
@@ -673,6 +691,8 @@ fun MainScreen(
                 onRequest, onDrivers,
                 section = settingsSection, onSelectSection = { settingsSection = it },
                         onClose = { settingsOpen = false },
+                // 构建核心页的「浏览全部」：关掉设置进社区页
+                onOpenCommunity = { settingsOpen = false; tab = Tab.COMMUNITY.ordinal },
                 navActive = navHost == NavHost.SETTINGS
             )
         }
@@ -726,6 +746,7 @@ fun MainScreen(
             val state = when (Tab.entries[tab]) {
                 Tab.LIBRARY -> PageState("library", hero?.titleId.orEmpty(), hero?.label.orEmpty(), facts)
                 Tab.BUILDS -> PageState("builds", buildGame?.titleId.orEmpty(), buildGame?.name.orEmpty(), facts)
+                Tab.COMMUNITY -> PageState("community", "", "", facts)
             }
             pageState.setMain(state)
         }
@@ -749,10 +770,6 @@ fun MainScreen(
                     agentPanelOpen = false
                     settingsSection = SettingsSection.AGENT
                     settingsOpen = true
-                },
-                // 导出选中的那局的档案：那一局是页面状态里写着的那一局
-                onExportGamespec = onExportGamespec?.let { export ->
-                    { val tid = pageState.current().titleId; if (tid.isNotBlank()) export(tid) }
                 },
                 // 修好了之后「去跑一下」：按 title ID 回到游戏页
                 onRunGame = { titleId -> actions.onRunByTitleId(titleId) },
@@ -802,7 +819,7 @@ fun MainScreen(
                 onRebuild = {
                     val p = pack ?: return@CrashDialog
                     onCrashHandled()
-                    actions.onRunRebuild(p.pack, report.name)
+                    actions.onRunRebuild(p.pack, report.name, "")
                 },
                 onPortAgain = {
                     onCrashHandled()
@@ -846,7 +863,6 @@ private fun TopBar(
     onImportPack: () -> Unit,
     onSettings: () -> Unit,
     onFaq: () -> Unit,
-    padCount: Int, onOpenPadCenter: () -> Unit,
     chip: EnvCheck.Chip, onChip: () -> Unit
 ) {
     val time by produceState(initialValue = "") {
@@ -862,6 +878,23 @@ private fun TopBar(
             .fillMaxWidth()
             .padding(horizontal = 24.dp, vertical = 14.dp),
     ) {
+        Image(painterResource(R.drawable.ic_launcher_mark), null, Modifier.size(32.dp))
+        // 品牌：名字只有 app_name 一处，末位的标记（X）单独用品牌色
+        val brand = stringResource(R.string.app_name)
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = MaterialTheme.colorScheme.onBackground)) {
+                    append(
+                        brand.dropLast(
+                            1
+                        )
+                    )
+                }
+                withStyle(SpanStyle(color = NxPalette.Brand)) { append(brand.takeLast(1)) }
+            },
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            modifier = Modifier.padding(start = 8.dp, end = 30.dp),
+        )
         Tab.entries.forEachIndexed { i, t ->
             Text(
                 stringResource(t.label),
@@ -878,10 +911,10 @@ private fun TopBar(
         TopIcon(Icons.Filled.Add, stringResource(R.string.lib_pack_import_action), onImportPack)
         // 重新扫描资料库
         TopIcon(Icons.Filled.Refresh, stringResource(R.string.app_refresh_library), onRefresh)
-        // 手柄中心：顶栏的入口（接着几只手柄就亮几颗）
-        PadIcon(padCount, onOpenPadCenter)
         // 设置：它是一整页，从这个图标进来
         TopIcon(Icons.Filled.Settings, stringResource(R.string.app_tab_settings), onSettings)
+        // 常见问题：也是一整页，紧挨着设置图标
+        TopIcon(Icons.Filled.HelpOutline, stringResource(R.string.app_faq), onFaq)
         // The assistant: its chat page, also a full cover (the screen turns portrait for it)
         // 按钮簇到这里结束：环境状态胶囊是状态不是按钮，隔开一点
         Spacer(Modifier.width(6.dp))
@@ -896,53 +929,6 @@ private fun TopBar(
 }
 
 /** 手柄的入口：接着手柄时图标是亮的，右下角的小数字是接了几只。 */
-@Composable
-private fun PadIcon(padCount: Int, onClick: () -> Unit) {
-    val description = stringResource(R.string.app_pad_center_connected, padCount)
-    Box(
-        Modifier
-            // 42dp：和 TopIcon（22dp 图标 + 两侧 10dp 内边距）一样宽，圆心才能落在同一节拍上
-            .size(42.dp)
-            .clip(RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-            .semantics {
-                contentDescription = description
-                role = Role.Button
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            Icons.Filled.SportsEsports,
-            null,
-            Modifier.size(22.dp),
-            tint = if (padCount > 0) MaterialTheme.colorScheme.onBackground else NxPalette.Unbuilt,
-        )
-        if (padCount > 0) {
-            // 数字叠在图标的右下角，不排在图标旁边：图标因此一直坐在格子正中，
-            // 接上手柄时整排图标也不会跟着挪动
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = (-3).dp, y = (-3).dp)
-                    .size(14.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.surface),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    if (padCount > 9) "9+" else "$padCount",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 9.sp,
-                    lineHeight = 9.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    // 数字已经在按钮的描述里了，不必再读一遍
-                    modifier = Modifier.clearAndSetSemantics { },
-                )
-            }
-        }
-    }
-}
-
 @Composable
 private fun TopIcon(icon: ImageVector, description: String, onClick: () -> Unit) {
     Box(

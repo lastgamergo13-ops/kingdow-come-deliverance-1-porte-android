@@ -15,12 +15,12 @@ program_id	0100BC4010896000
 
 # ---- App ----
 # Game name: only a label for profile listings and the Mac window title; the iOS app name is the game name in the base NSP, and the bundle ID comes from the base game title ID (build_ipa.sh / NSP script)
-name	Catherine: Full Body
-ipa	CatherineFullBody.ipa
+name	Catherine: Full Body (Korean / Chinese release)
+ipa	CatherineFullBodyAsia.ipa
 app_category	public.app-category.puzzle-games
 
 # ---- Versions ----
-# only the merged 1.0.1a copy is extracted; the base game's own build IDs are added when needed
+# the base game v0 (this release's own build row; no update)
 build	v0	1.0.0	main=be55eb75256c6e0cb4538c7085d02052	subsdk0=c8a3cc0b1d1858330a881c0c2fc87940	subsdk1=60c6edbbfcebd4176cc301d5d9cb5a6f	sdk=5fd4f531c1195e9e5510c9e73f22cd39
 package	v0
 shader_versions	v0

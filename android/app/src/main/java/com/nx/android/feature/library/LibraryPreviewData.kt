@@ -1,7 +1,6 @@
 package com.nx.android.feature.library
 
 import com.nx.android.domain.GameEntry
-import com.nx.android.domain.PlayerApiRevision
 import com.nx.android.domain.GameIdentity
 import com.nx.android.domain.GameStatus
 import com.nx.android.domain.Ported
@@ -31,7 +30,6 @@ internal fun previewEntry(
     titleId: String,
     name: String,
     withPack: Boolean = true,
-    stale: Boolean = false,
     display: String = "",
     profileStatus: String = "playable",
 ): GameEntry = GameEntry(
@@ -43,7 +41,6 @@ internal fun previewEntry(
         titleId = titleId,
         name = name,
         status = profileStatus,
-        playerApiRevision = if (stale) 0 else PlayerApiRevision.CURRENT,
         display = display,
     ) else null,
     work = null,
@@ -53,12 +50,12 @@ internal fun previewEntry(
 /** 预览里的一个游戏：它的卡片与它的状态 */
 internal data class PreviewGame(val entry: GameEntry, val status: GameStatus)
 
-/** 预览里的四个游戏：能玩的、构建中的、没构建的、运行库过期的（过期的那个也是「运行」） */
+/** 预览里的四个游戏：能玩的、构建中的、没构建的、运行库待建的（待建的那个也是「运行」） */
 internal val previewGames = listOf(
     PreviewGame(previewEntry("0100000000010000", "Hades II", display = "1.0.0"), GameStatus.DONE),
     PreviewGame(previewEntry("0100000000020000", "Super Mario Odyssey"), GameStatus.PORTING),
     PreviewGame(previewEntry("0100000000030000", "Metroid Dread", withPack = false), GameStatus.NOT_PORTED),
-    PreviewGame(previewEntry("0100000000040000", "Dragon Ball Xenoverse 2", stale = true), GameStatus.DONE),
+    PreviewGame(previewEntry("0100000000040000", "Dragon Ball Xenoverse 2"), GameStatus.DONE),
 )
 
 /** 预览里的状态：按 title ID 找，找不到就是没构建过 */

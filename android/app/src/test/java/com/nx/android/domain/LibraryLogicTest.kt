@@ -29,17 +29,16 @@ class LibraryLogicTest {
     private fun port(hostExists: Boolean): Ported {
         val pack = tmpDir()
         File(pack, "host").mkdirs()
-        val host = File(pack, "host/libdmplay.so")
+        val host = File(pack, "host/libdmhost.so")
         if (hostExists) host.writeText("ELF")
-        return Ported(pack, host, null, "0100000000010000", "Hades II", playerApiRevision = PlayerApiRevision.CURRENT)
+        return Ported(pack, host, null, "0100000000010000", "Hades II")
     }
 
     private fun entry(pack: Ported? = null, work: File? = null, source: String? = null) =
         GameEntry("0100000000010000", pack, work, source)
 
     private fun packWith(name: String, runnable: Boolean): Ported {
-        val p = port(hostExists = runnable)
-        return p.copy(playerApiRevision = if (runnable) PlayerApiRevision.CURRENT else 0, name = name)
+        return port(hostExists = runnable).copy(name = name)
     }
 
     @Test
@@ -68,22 +67,25 @@ class LibraryLogicTest {
                                           portRunning = false, portGameFile = "", workStartedAt = 0L))
     }
 
-    /** 运行库过期（接口版本对不上）的包也是「能玩」：那一步由游戏页自己做 */
+    /** 运行库缺失的包也是「能玩」：那一步由游戏页自己做（启动时就地重建） */
     @Test
-    fun `a pack with an outdated runtime is still done`() {
-        val stale = port(hostExists = true).copy(playerApiRevision = 0)
-        assertTrue(stale.needsRuntimeUpdate)
+    fun `a pack whose runtime went missing is still done`() {
+        val missing = port(hostExists = false)
+        assertTrue(missing.needsRuntimeUpdate)
         assertEquals(GameStatus.DONE,
-                     LibraryLogic.statusOf(entry(pack = stale),
+                     LibraryLogic.statusOf(entry(pack = missing),
                                           portRunning = false, portGameFile = "", workStartedAt = 0L))
     }
 
+    /** 只有宿主文件缺失（或不是当前前端的库）才需要重建；App 更新从不让既有运行库变成「要重建」 */
     @Test
-    fun `a missing or different player interface revision requires a runtime update`() {
+    fun `only a missing or old-front host requires a runtime update`() {
         val current = port(hostExists = true)
         assertTrue(current.runnable)
-        assertTrue(current.copy(playerApiRevision = 0).needsRuntimeUpdate)
-        assertTrue(current.copy(playerApiRevision = PlayerApiRevision.CURRENT + 1).needsRuntimeUpdate)
+        assertTrue(port(hostExists = false).needsRuntimeUpdate)
+        val oldFront = current.copy(host = File(current.pack, "host/libdmplay.so"))
+        assertTrue(oldFront.needsRuntimeUpdate)
+        assertTrue(!oldFront.runnable)
     }
 
     /** 正在构建的那个游戏：构建中 */
@@ -215,8 +217,8 @@ class LibraryLogicTest {
     /** 只有清单的空壳不是移植：不管它多新，都比不过有宿主的那个包（卡片得显示真的那个） */
     @Test
     fun `a pack without a host never wins over the port it sits beside`() {
-        val port = port(hostExists = true).copy(playerApiRevision = 0, name = "Real")   // 有宿主，前端旧了
-        val stub = packWith("Stub", runnable = false)                                   // 只有清单，没有宿主
+        val port = port(hostExists = true).copy(name = "Real")   // 有宿主的真移植
+        val stub = packWith("Stub", runnable = false)            // 只有清单，没有宿主
         stub.pack.setLastModified(2_000_000L)
         port.pack.setLastModified(1_000_000L)
         assertEquals(port.pack, LibraryLogic.preferPack(port, true, stub, true).first.pack)

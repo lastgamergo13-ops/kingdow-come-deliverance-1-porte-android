@@ -1,16 +1,17 @@
-# Silver Pines on Android: the update (v65536, 1.0.1) is the version this profile carries - the update rebuilds every shader package, so one table cannot serve both versions (README.md).
-# Tested 2026-11-19 on the Xiaomi 23117RK66C (Redmi K70 Pro, Snapdragon 8 Gen 3, Adreno 750, Android 16), the game on the phone's own Vulkan driver:
-# the title (the Team17 logo, the animated VP8 background), a new save's opening (the difficulty select, the rain), the motel street at night (the neon sign, the lit
-# phone booth, the player, the fog) and the diner. 30 fps throughout: frame time p50 33.44 / p95 40.78 / max 54.69 ms, 0 of 300 frames dropped on screen, p99 49.88 ms,
-# footprint 1.99 GB flat, no shader compiled per frame once the pipelines are cached.
-# A second run: 732 s of play (12 min), 9 save commits, each an atomic clone + swap, 0 audio underruns in 238,000 device callbacks, the game held and its GPU work
-# drained cleanly when the app went to the background.
-# The one red log line: "[vk] the surface offers no format 0 for the window texture: its picture is lighter" - the window's swapchain falls back to a format the game
-# did not ask for on this device. It shows once, at the start, and nothing in the log follows it.
-# The update's file name needs the version tag: the upgrade NSP has to carry [v65536] in its name, or the pipeline leaves it out ("[RED] leaving out update NSPs
-# without a version tag") and the base game alone is packed.
+# Our earlier 1.0.1 (v65536) run: 2026-11-19, Xiaomi 23117RK66C (Snapdragon 8 Gen 3, Adreno 750, Android 16), 30 fps throughout, 732 s of play, no [RED] line. This profile targets 1.0.2.
+# Silver Pines: update 1.0.2 (v131072), SDK 21.4.7, NVN. Build row and shader tables from 1.0.2's own files (the tester's derived profile).
+# Community runs by dusk-beep with the bounded shader export of #562 (commit 785c575, nx2android 0.4.0): POCO X3 Pro
+# (Snapdragon 860 / Adreno 640, 6 GB, Android 13), Turnip Mesa 27.0.0-devel.
+# Run of 2026-11-24: 28 minutes, 43,073 frames, 66,250 shaders in the bundle, no [RED] line, 21 save commits.
+# The tester saw no rendering errors on the street or in the diner, and frequent drops to about 15 fps; see README.md.
 status	playable
-tested	v65536 Xiaomi 23117RK66C (Redmi K70 Pro, Snapdragon 8 Gen 3, Adreno 750, Android 16)
+tested	v131072 POCO X3 Pro (Snapdragon 860, Adreno 640, Android 13), community test
 package	org.nx2a.t0100d5b026844000
 orientation	landscape
-graphics	nvn
+requires	bcn
+pacing	game
+setting	docked=1
+setting	overlay=1
+setting	rumble=1
+readme_image	docs/images/silver-pines.jpg
+readme_tag	v0.5.0

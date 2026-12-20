@@ -29,9 +29,10 @@
         android:name=".NxApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:requestLegacyExternalStorage="true"
+        android:allowAudioPlaybackCapture="true"
         android:supportsRtl="true"
         android:appCategory="game"
         android:theme="@android:style/Theme.Material.NoActionBar">
@@ -63,17 +64,6 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <intent-filter>
-                <action android:name="${applicationId}.ACTION_DEV_LAUNCH" />
-                <action android:name="${applicationId}.action.DEV_LAUNCH" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="kcdplay" android:host="launch" />
-            </intent-filter>
         </activity>
 
         <!-- The port: a foreground service so it goes on while the app is in the background or the screen
@@ -97,9 +87,26 @@
             android:exported="false"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
 
-        <!-- The Wireless debugging pairing code typed into the child-process limit fix's
-             notification (data/PhantomFix.kt). -->
-        <receiver android:name=".data.PhantomFixReceiver" android:exported="false" />
+        <!-- The Wireless debugging pairing code typed into the notification (data/AdbPairing.kt):
+             the child-process limit fix and the game export both pair through it. -->
+        <receiver android:name=".data.AdbPairingReceiver" android:exported="false" />
+
+        <!-- The Shizuku channel (data/ShizukuChannel.kt): the export's install and data move can ride
+             on the Shizuku server's shell (the same rights the app's own adb wire has) when the player
+             runs Shizuku. The manager delivers this process the server's binder by calling this
+             provider; the exported=true + system permission pair is the documented shape (only the
+             manager can call it). -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- The export of a game as its own installable APK (ExportService.kt): the build, the install and
+             the data's transfer are minutes of work that must not die when the app goes to the background. -->
+        <service android:name=".ExportService" android:exported="false" />
 
         <!-- The save packages the panel shares: the system share sheet reads them through this provider (a
              file:// URI is refused by Android since 7). It hands out the download folder's nx2android/ and

@@ -69,7 +69,7 @@ class NxFilesProvider : DocumentsProvider() {
             Root.COLUMN_FLAGS,
             (Root.FLAG_SUPPORTS_CREATE or Root.FLAG_SUPPORTS_SEARCH or Root.FLAG_SUPPORTS_IS_CHILD).toLong(),
         )
-        row.add(Root.COLUMN_TITLE, context?.getString(R.string.app_name) ?: "nx2androidX")
+        row.add(Root.COLUMN_TITLE, context?.getString(R.string.app_name) ?: "nx2Arm")
         row.add(Root.COLUMN_MIME_TYPES, ALL_MIME_TYPES)
         row.add(Root.COLUMN_AVAILABLE_BYTES, baseDir.usableSpace)
         row.add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
@@ -312,12 +312,9 @@ class NxFilesProvider : DocumentsProvider() {
         val mime = mimeType(file)
         if (mime.startsWith("image/")) flags = flags or Document.FLAG_SUPPORTS_THUMBNAIL
 
-        val displayName = if (file.isDirectory && file.name == "nx2a" &&
-            parent != null && parent.name == "files" && canonical(parent) == "$basePath/files"
-        ) "kcd" else file.name
         val row = cursor.newRow()
         row.add(Document.COLUMN_DOCUMENT_ID, canonical(file))
-        row.add(Document.COLUMN_DISPLAY_NAME, displayName)
+        row.add(Document.COLUMN_DISPLAY_NAME, file.name)
         row.add(Document.COLUMN_SIZE, file.length())
         row.add(Document.COLUMN_MIME_TYPE, mime)
         row.add(Document.COLUMN_LAST_MODIFIED, file.lastModified())

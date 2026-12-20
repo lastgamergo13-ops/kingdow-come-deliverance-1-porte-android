@@ -18,8 +18,8 @@ class ProfilesPackageTest {
     @Test
     fun `the url of a package is the release's asset`() {
         assertEquals(
-            "https://github.com/zFitness/nx2androidX/releases/download/v0.3.0-alpha15/nx2a-profiles-r1-bf1e4edd.zip",
-            ProfilesPackage.assetUrl("v0.3.0-alpha15", "nx2a-profiles-r1-bf1e4edd.zip"),
+            "https://github.com/zFitness/nx2androidX/releases/download/v0.3.0-alpha15/nx2arm-profiles-r1-bf1e4edd.zip",
+            ProfilesPackage.assetUrl("v0.3.0-alpha15", "nx2arm-profiles-r1-bf1e4edd.zip"),
         )
     }
 
@@ -34,10 +34,10 @@ class ProfilesPackageTest {
     @Test
     fun `the packages a release carries are found in its assets page`() {
         val html = """
-            <div><a href="/zFitness/nx2androidX/releases/download/v0.3.0-alpha15/nx2a-profiles-r1-bf1e4edd.zip">nx2a-profiles-r1-bf1e4edd.zip</a></div>
+            <div><a href="/zFitness/nx2androidX/releases/download/v0.3.0-alpha15/nx2arm-profiles-r1-bf1e4edd.zip">nx2arm-profiles-r1-bf1e4edd.zip</a></div>
             <div><a href="/zFitness/nx2androidX/releases/download/v0.3.0-alpha15/app-release.apk">app-release.apk</a></div>
         """.trimIndent()
-        assertEquals(listOf("nx2a-profiles-r1-bf1e4edd.zip"), ProfilesPackage.packageNamesIn(html))
+        assertEquals(listOf("nx2arm-profiles-r1-bf1e4edd.zip"), ProfilesPackage.packageNamesIn(html))
     }
 
     @Test

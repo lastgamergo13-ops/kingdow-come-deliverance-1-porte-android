@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nx2a_common import fail  # noqa: E402
 
 # A User-Agent that is not the default one: servers (GitHub among them) turn python-urllib away.
-USER_AGENT = 'Mozilla/5.0 (Linux; Android 14; nx2androidX) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36'
+USER_AGENT = 'Mozilla/5.0 (Linux; Android 14; nx2Arm) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36'
 
 # How the failures are told apart. The kinds the assistant has to act on differ: a certificate
 # problem is a problem to fix, a dropped handshake is a problem to wait out.

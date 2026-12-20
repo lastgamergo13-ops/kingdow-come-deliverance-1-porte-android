@@ -20,6 +20,10 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef DM_LINUX
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+#endif
 void crash_thread_init(void);   // the signal alternate stack is per thread (dm.h): the completion thread faults on a bad frame, and without it the crash is silent
 
 #define VK_DEF(f) PFN_##f f;
@@ -28,6 +32,7 @@ static PFN_vkGetInstanceProcAddr p_vkGetInstanceProcAddr;
 vkdev_t V;
 char g_vk_driver[32] = "VULKAN";   // (gfx_vk.h)
 #include "gfx_vk_pipeline_cache.inc"
+#include "gfx_vk_occlusion.inc"   // NVN samples-passed counting: the counter's semantics and the query ring's accounting, no Vulkan (dm/host/tests/t_occlusion.c)
 pthread_mutex_t g_vk_queue_mu = PTHREAD_MUTEX_INITIALIZER;   // VkQueue access is externally synchronized: submissions and presents
 
 // DM_VK_MEM_DIAG=1 at startup: observe copied-pool costs without changing memory protection or rendering.
@@ -155,6 +160,26 @@ void vk_init(void) {
     // of the Kingdom 1.4.3 that also replays NVN on Vulkan, measured its Great Sky Island forest at GPU 16-17 ms a frame on Turnip on an Adreno 830 (docs/FPS-2026-10-31.md),
     // against 22-27 ms here on Qualcomm's driver. A driver that does not load, or offers no Vulkan 1.3 GPU, leaves the system's
     const char *drv = getenv("DM_VK_DRIVER"); void *lib = NULL;
+#ifdef DM_LINUX
+    // Linux: one loader for the window and for the backend. The front loaded it through SDL on the window's thread (SDL_Vulkan_LoadLibrary) and hands its
+    // vkGetInstanceProcAddr over -- the surface SDL makes and the instance, device and swapchain made here are the same loader's. Without a window (the
+    // front's headless fallback) the loader is opened directly. DM_VK_DRIVER (a driver of the APK's, through adrenotools) has no Linux path yet
+    void *dm_front_vk_gipa(void); int dm_front_vk_extensions(unsigned *n, const char *const **ext);
+    if (drv && *drv) VKLOG("[RED] DM_VK_DRIVER is not supported on Linux yet: the system loader's driver instead");
+    p_vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dm_front_vk_gipa();
+    if (p_vkGetInstanceProcAddr) VKLOG("Vulkan loader: the one SDL loaded, on the window's thread");
+    if (!p_vkGetInstanceProcAddr) {
+        if (!(lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL)) && !(lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL))) die("[vk] libvulkan: %s", dlerror());
+        p_vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr");
+    }
+    vkCreateInstance = (PFN_vkCreateInstance)p_vkGetInstanceProcAddr(NULL, "vkCreateInstance");
+    // The window-system extensions are the video driver's, as the front read them on the window's thread before anything asked for a surface;
+    // without a window there are none, and the instance gets the surface extension alone
+    const char *iext[24] = {"VK_KHR_surface"}; unsigned nbase = 1;
+    { unsigned n = 0; const char *const *e = NULL;
+      if (dm_front_vk_extensions(&n, &e)) for (unsigned i = 0; i < n && nbase < 23; i++) { unsigned k = 0; while (k < nbase && strcmp(iext[k], e[i])) k++; if (k == nbase) iext[nbase++] = e[i]; }
+      else VKLOG("no window: an instance for off-screen work alone"); }
+#else
     if (drv && *drv) {
         Dl_info di; char dir[512] = "", dirs[520] = "";   // the APK's extracted libraries (mkapk.py: extractNativeLibs), where adrenotools finds its hooks
         if (dladdr((void *)vk_init, &di) && di.dli_fname && strrchr(di.dli_fname, '/')) {
@@ -175,19 +200,24 @@ void vk_init(void) {
             VKLOG("[RED] DM_VK_DRIVER %s: no Vulkan 1.3 GPU through it; the system's driver instead", drv); lib = NULL; }   // (left loaded: a driver does not always unload cleanly)
         else VKLOG("Vulkan driver %s through adrenotools, not the system's (%s)", drvname, drvdir);
     }
+#endif
+#ifndef DM_LINUX
     if (!lib) {
         if (!(lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL))) die("[vk] libvulkan.so: %s", dlerror());
         p_vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr");
     }
     vkCreateInstance = (PFN_vkCreateInstance)p_vkGetInstanceProcAddr(NULL, "vkCreateInstance");
     const char *iext[] = {"VK_KHR_surface", "VK_KHR_android_surface", "VK_EXT_debug_utils"};
-    VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "dmhost", 1, "nxnative", 1, VK_API_VERSION_1_3};
-    // DM_VK_VALIDATE=1: Khronos's validation layer, which the APK carries only when built with it (mkapk.py --extra-so); its messages go to the log
+    unsigned nbase = 2;   // without the validation layer's extension
+#endif
     int validate = getenv("DM_VK_VALIDATE") && atoi(getenv("DM_VK_VALIDATE"));
+    if (validate) iext[nbase++] = "VK_EXT_debug_utils";
+    VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "dmhost", 1, "nxnative", 1, VK_API_VERSION_1_3};
+    // DM_VK_VALIDATE=1: Khronos's validation layer (the APK carries it only when built with it, mkapk.py --extra-so; Linux: the system's); its messages go to the log
     const char *layers[] = {"VK_LAYER_KHRONOS_validation"};
-    VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, validate ? 1u : 0u, layers, validate ? 3u : 2u, iext};
+    VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, validate ? 1u : 0u, layers, nbase, iext};
     VkResult ir = vkCreateInstance(&ici, NULL, &V.inst);
-    if (ir && validate) { VKLOG("[RED] validation layer not available (%d): running without it", ir); validate = 0; ici.enabledLayerCount = 0; ici.enabledExtensionCount = 2; ir = vkCreateInstance(&ici, NULL, &V.inst); }
+    if (ir && validate) { VKLOG("[RED] validation layer not available (%d): running without it", ir); validate = 0; ici.enabledLayerCount = 0; ici.enabledExtensionCount = --nbase; ir = vkCreateInstance(&ici, NULL, &V.inst); }
     VKCHK(ir);
     if (validate) {
         PFN_vkCreateDebugUtilsMessengerEXT mk = (PFN_vkCreateDebugUtilsMessengerEXT)p_vkGetInstanceProcAddr(V.inst, "vkCreateDebugUtilsMessengerEXT");
@@ -215,7 +245,7 @@ void vk_init(void) {
     VkExtensionProperties *ex = calloc(ne, sizeof *ex); vkEnumerateDeviceExtensionProperties(V.pd, NULL, &ne, ex);
     const char *want[] = {"VK_KHR_swapchain", "VK_ANDROID_external_memory_android_hardware_buffer", "VK_EXT_queue_family_foreign", "VK_EXT_custom_border_color",
                           "VK_EXT_robustness2", "VK_EXT_depth_clip_control", "VK_EXT_provoking_vertex", "VK_EXT_index_type_uint8", "VK_EXT_transform_feedback",
-                          "VK_GOOGLE_display_timing"};
+                          "VK_GOOGLE_display_timing", "VK_KHR_external_memory_fd", "VK_EXT_external_memory_dma_buf"};   // the last two: SPEC §5 v2's dma-buf pool buffers (DM_LINUX; harmless where absent)
     const char *on[64]; uint32_t non = 0;
     for (unsigned i = 0; i < sizeof want / sizeof *want; i++) if (has_ext(ex, ne, want[i])) on[non++] = want[i]; else VKLOG("device has no %s", want[i]);
     // NVN vertex streams step per N instances (gfx_vk_exec.c build_pipeline's divisor state): VK_EXT_vertex_attribute_divisor, or the KHR one (core in Vulkan 1.4, the same
@@ -236,6 +266,8 @@ void vk_init(void) {
         "VK_EXT_texel_buffer_alignment", "VK_EXT_4444_formats", "VK_KHR_shader_integer_dot_product", "VK_EXT_private_data"};
     for (unsigned i = 0; !v12 && i < sizeof promo12 / sizeof *promo12 && non < 64; i++) if (has_ext(ex, ne, promo12[i])) { on[non++] = promo12[i]; npromo++; }
     for (unsigned i = 0; !v13 && i < sizeof promo13 / sizeof *promo13 && non < 64; i++) if (has_ext(ex, ne, promo13[i])) { on[non++] = promo13[i]; npromo++; }
+    // the translator declares ViewportIndex outputs with the extension's capability (ShaderViewportIndexLayerEXT), which needs the extension enabled on 1.2 as well
+    if (v12 && non < 64 && has_ext(ex, ne, "VK_EXT_shader_viewport_index_layer")) on[non++] = "VK_EXT_shader_viewport_index_layer";
     // features: what the replay uses when the device has it. VkPhysicalDeviceVulkan11/12/13Features are valid only on a 1.2 / 1.3 device (a 1.1 driver ignores
     // them and nothing would be enabled); below that, the same features come through Vulkan 1.1's own structs and those of the extensions enabled above (xf)
     static const struct { const char *ext; VkStructureType s; } XF[] = {   // ext NULL: Vulkan 1.1 core, VkPhysicalDeviceVulkan11Features's members
@@ -273,6 +305,8 @@ void vk_init(void) {
     // imageless framebuffers need render pass 2 (gfx_vk_exec.c rp_get): core in 1.2, else its extension
     V.has_draw_count = v12 ? f12.drawIndirectCount : is_on(on, non, "VK_KHR_draw_indirect_count");
     V.has_imageless = v12 ? f12.imagelessFramebuffer : featx(xf, nxf, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGELESS_FRAMEBUFFER_FEATURES)[0] && is_on(on, non, "VK_KHR_create_renderpass2");
+    V.has_vp_out = is_on(on, non, "VK_EXT_shader_viewport_index_layer");
+    if (!V.has_vp_out) VKLOG("no VK_EXT_shader_viewport_index_layer: vertex shaders' ViewportIndex outputs are dropped");
     if (!V.has_imageless && !V.has_dynrender) die("[vk] the device has neither dynamic rendering nor imageless framebuffers with render pass 2: passes cannot be begun");
     if (!v13) VKLOG("Vulkan %u.%u device: %u extensions enabled for the features promoted to 1.2 / 1.3; dynamic rendering %s", VK_API_VERSION_MAJOR(V.props.apiVersion),
                     VK_API_VERSION_MINOR(V.props.apiVersion), npromo, V.has_dynrender ? "yes" : "no (render pass objects only)");
@@ -299,8 +333,10 @@ void vk_init(void) {
     V.has_custom_border = fcb.customBorderColors && has_ext(ex, ne, "VK_EXT_custom_border_color");
     V.has_robust2 = fr2.nullDescriptor && has_ext(ex, ne, "VK_EXT_robustness2");
     V.has_depth_clip_ctl = fdc.depthClipControl && has_ext(ex, ne, "VK_EXT_depth_clip_control");
-    V.has_dtiming = has_ext(ex, ne, "VK_GOOGLE_display_timing");   // frame pacing on the display (gfx_vk_present.c pace_*)
+    V.has_dtiming = !vk_quirk(VQ_NO_DTIMING) && has_ext(ex, ne, "VK_GOOGLE_display_timing");   // frame pacing on the display (gfx_vk_present.c pace_*); off on Turnip (VQ_NO_DTIMING: the driver crashes on the present thread with the entries)
     V.has_bc = ff.features.textureCompressionBC; V.has_astc = ff.features.textureCompressionASTC_LDR; V.has_gs = ff.features.geometryShader;
+    V.has_hqreset = v12 ? f12.hostQueryReset : featx(xf, nxf, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES)[0];
+    V.oq_precise = ff.features.occlusionQueryPrecise;
     V.has_gs_pointsize = ff.features.shaderTessellationAndGeometryPointSize;
     { const char *e = getenv("DM_VK_X_BC_CPU"); if (e && atoi(e)) V.has_bc = 0; }   // (start-up) BC textures decoded on the CPU as on a device without them (gfx_vk_tex.c bc_decode)
     V.max_aniso = ff.features.samplerAnisotropy ? fminf(16, V.props.limits.maxSamplerAnisotropy) : 1;
@@ -326,6 +362,14 @@ void vk_init(void) {
                 (unsigned long long)V.tbuf_align_uniform, V.tbuf_single_uniform ? "yes" : "no",
                 (unsigned long long)V.tbuf_align_storage, V.tbuf_single_storage ? "yes" : "no",
                 (unsigned long long)V.props.limits.minTexelBufferOffsetAlignment);
+          // DM_VK_X_TBUF_SINGLE=0 (start-up): the single-texel offsets are not used, so a buffer texture at an offset under the alignment is read from a copy (gfx_vk_tex.c
+          // vk_tbuf_view), as on a driver without them. Issue #707: Fire Emblem: Three Houses' eye tables sit 32 bytes past a multiple of 64; the Adreno 830 has no single-texel
+          // offsets and reads them from the copy with clean faces, an Adreno 840 shows black squares and noise on the faces: this tells whether its direct views are the cause
+          const char *e = getenv("DM_VK_X_TBUF_SINGLE");
+          if (e && !atoi(e) && (V.tbuf_single_uniform || V.tbuf_single_storage)) {
+              V.tbuf_single_uniform = V.tbuf_single_storage = 0;
+              VKLOG("texel buffer single-texel offsets not used (DM_VK_X_TBUF_SINGLE=0): buffer textures under the alignment are read from a copy");
+          }
       }
       int ctl = v13 ? f13.subgroupSizeControl : featx(xf, nxf, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES)[0];   // (enabled below with the rest of the chain)
       V.sg_size = sg.subgroupSize; V.sg_stages = sg.supportedStages; V.sg_ops = sg.supportedOperations; V.sg_quad_all = sg.quadOperationsInAllStages;
@@ -341,6 +385,9 @@ void vk_init(void) {
     // DM_VK_ROBUST=1 (start-up, A/B): robust buffer access, so a buffer, texel buffer or vertex read past its range reads 0 instead of faulting the GPU (a device lost)
     if (robust && ff.features.robustBufferAccess) { en.robustBufferAccess = 1; VKLOG("robust buffer access on (DM_VK_ROBUST)%s", robust >= 2 ? ", with robust image access and robustness2 where the device has them" : ""); }
     else fr2.robustBufferAccess2 = 0;   // (robustBufferAccess2 needs robustBufferAccess)
+    V.has_float16 = v12 ? f12.shaderFloat16 : featx(xf, nxf, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES)[0];
+    V.has_storage_image_extended_formats = en.shaderStorageImageExtendedFormats;
+    V.has_storage_image_write_without_format = en.shaderStorageImageWriteWithoutFormat;
     f12.bufferDeviceAddressCaptureReplay = 0; f12.bufferDeviceAddressMultiDevice = 0;
     featx(xf, nxf, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES)[1] = featx(xf, nxf, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES)[2] = 0;   // (its extension's: the same two)
     if (robust < 2) f13.robustImageAccess = 0;
@@ -424,6 +471,47 @@ static int recv_fds(int sock, int *fds, int max) {
         if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
             for (size_t i = 0; i < (c->cmsg_len - CMSG_LEN(0)) / sizeof(int) && n < max; i++) fds[n++] = ((int *)CMSG_DATA(c))[i];
     return n;
+}
+// Extract the mappable dma-buf fd from an AHardwareBuffer's native handle. Adreno sends 1 fd; MediaTek gralloc_extra sends 3 (metadata at 0, dma-buf at 1).
+static int ahb_fd(AHardwareBuffer *ahb, int *why) {
+    int sv[2], fds[16], nfd = -1;
+    if (why) *why = 4;   // the caller's diagnostic stage: 2 socketpair, 3 the handle never arrived, 4 nothing usable came back
+    if (!ahb || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) { if (why) *why = 2; return -1; }
+    if (!AHardwareBuffer_sendHandleToUnixSocket(ahb, sv[0])) nfd = recv_fds(sv[1], fds, 16);
+    else if (why) *why = 3;
+    close(sv[0]); close(sv[1]);
+    if (nfd < 1) return -1;   // (still 4: the receive brought nothing back)
+    int pick = -1;
+    if (nfd == 1) {
+        pick = 0;
+    } else {
+        int first = -1;   // a dma-buf names itself: prefer it to another mappable fd (an ashmem region also maps read-write on some grallocs)
+        for (int i = 0; i < nfd; i++) {
+            void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fds[i], 0);
+            if (p == MAP_FAILED) continue;
+            munmap(p, 4096);
+            if (first < 0) first = i;
+            char link[64], tgt[128] = "";
+            snprintf(link, sizeof link, "/proc/self/fd/%d", fds[i]);
+            ssize_t r = readlink(link, tgt, sizeof tgt - 1);
+            if (r > 0) { tgt[r] = 0; if (strstr(tgt, "dmabuf") || strstr(tgt, "gralloc")) { pick = i; break; } }
+        }
+        if (pick < 0) pick = first;
+    }
+    if (pick >= 0) {
+        static int said;
+        if (!said) {
+            said = 1;
+            char link[64], target[128] = "?";
+            snprintf(link, sizeof link, "/proc/self/fd/%d", fds[pick]);
+            ssize_t r = readlink(link, target, sizeof target - 1);
+            if (r > 0) target[r] = 0;
+            VKLOG("hardware buffer handle (%d fd%s): selected fd[%d] (%s)", nfd, nfd == 1 ? "" : "s", pick, target);
+        }
+    }
+    int chosen = pick >= 0 ? fds[pick] : -1;
+    for (int i = 0; i < nfd; i++) if (i != pick) close(fds[i]);
+    return chosen;
 }
 static const VkBufferUsageFlags POOL_USAGE0 = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT |
     VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
@@ -514,20 +602,25 @@ typedef struct slab_t { struct slab_t *next; AHardwareBuffer *ahb; int fd; uint8
                         uint64_t bits[SLAB_SLOTS / 64], fence[SLAB_SLOTS]; } slab_t;   // bits: 1 = slot free; fence: the submission the GPU must have passed before it is taken
 static slab_t *g_slab[SLAB_NCLS]; static pthread_mutex_t g_slab_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_slab_used, g_slab_bytes;   // pools placed in slabs so far, slab memory (under g_slab_mu: the pool line)
-static int slab_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_POOL_SLABS"); v = !(e && !atoi(e)); } return v; }
+static int slab_on(void) {
+#ifdef DM_LINUX
+    return 0;   // the slabs are AHardwareBuffers too
+#else
+    static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_POOL_SLABS"); v = !(e && !atoi(e)); } return v;
+#endif
+}
+static uint64_t zc_cpu_usage(void) {   // (after vk_init: the quirks are known)
+    return vk_quirk(VQ_ZC_UNCACHED) ? AHARDWAREBUFFER_USAGE_CPU_READ_RARELY | AHARDWAREBUFFER_USAGE_CPU_WRITE_RARELY
+                                    : AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN;
+}
 static slab_t *slab_new(int c) {   // a slab of class c, allocated and imported (no lock held)
     uint64_t sb = (uint64_t)SLAB_PAGES[c] << 12; uint32_t n = 64;
     if (sb * n < (2u << 20)) n = (uint32_t)((2u << 20) / sb); if (sb * n > (8u << 20)) n = (uint32_t)((8u << 20) / sb); if (n > SLAB_SLOTS) n = SLAB_SLOTS;
     uint64_t size = sb * n; slab_t *s = calloc(1, sizeof *s); if (!s) return NULL;
     s->slot_bytes = sb; s->nslot = s->nfree = n; s->fd = -1;
-    AHardwareBuffer_Desc d = {(uint32_t)size, 1, 1, AHARDWAREBUFFER_FORMAT_BLOB, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER, 0, 0, 0};
+    AHardwareBuffer_Desc d = {(uint32_t)size, 1, 1, AHARDWAREBUFFER_FORMAT_BLOB, zc_cpu_usage() | AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER, 0, 0, 0};
     if (AHardwareBuffer_allocate(&d, &s->ahb)) { free(s); return NULL; }
-    int sv[2], fds[16], nfd = -1;
-    if (!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) {
-        if (!AHardwareBuffer_sendHandleToUnixSocket(s->ahb, sv[0])) nfd = recv_fds(sv[1], fds, 16);
-        close(sv[0]); close(sv[1]);
-    }
-    if (nfd >= 1) { s->fd = fds[0]; for (int i = 1; i < nfd; i++) close(fds[i]); }
+    s->fd = ahb_fd(s->ahb, NULL);
     s->map = s->fd >= 0 ? mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, s->fd, 0) : MAP_FAILED;
     VkAndroidHardwareBufferPropertiesANDROID ap = {VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
     VkExternalMemoryBufferCreateInfo eb = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, NULL, VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID};
@@ -536,9 +629,7 @@ static slab_t *slab_new(int c) {   // a slab of class c, allocated and imported 
     if (ok) {
         VkMemoryDedicatedAllocateInfo ded = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, NULL, VK_NULL_HANDLE, s->buf};
         VkImportAndroidHardwareBufferInfoANDROID imp = {VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID, &ded, s->ahb};
-        uint32_t mt = vk_mem_type(ap.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
-        if (mt == UINT32_MAX) mt = vk_mem_type(ap.memoryTypeBits, 0, 0);
-        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &imp, ap.allocationSize, mt};
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &imp, ap.allocationSize, vk_mem_type(ap.memoryTypeBits, 0, 0)};
         ok = !vkAllocateMemory(V.dev, &ai, NULL, &s->mem);
         if (ok && vkBindBufferMemory(V.dev, s->buf, s->mem, 0)) { vkFreeMemory(V.dev, s->mem, NULL); ok = 0; }
         if (!ok) vkDestroyBuffer(V.dev, s->buf, NULL);
@@ -606,10 +697,19 @@ static int zc_place(void *mem, size_t len, zcfill_t *f, int lazy, size_t *done) 
     if (lazy) return nvn_dirty_swap(mem, len, zc_fill, f, done);
     int rc = zc_fill(mem, len, 0, f); *done = rc ? 0 : len; return rc;
 }
+// Copies guest pages, leaving out the ones the game has unmapped: they carry nothing to carry over, and reading them faults (hle_svc.c dm_alias_unmapped)
+extern int64_t dm_alias_unmapped(uint64_t a, size_t n);
+static void copy_guest(uint8_t *dst, const uint8_t *src, uint64_t n) {
+    if (!dm_alias_unmapped((uint64_t)(uintptr_t)src, n)) { memcpy(dst, src, n); return; }
+    for (uint64_t o = 0; o < n; o += 0x1000) {
+        uint64_t k = n - o < 0x1000 ? n - o : 0x1000;
+        if (!dm_alias_unmapped((uint64_t)(uintptr_t)src + o, k)) memcpy(dst + o, src + o, k);
+    }
+}
 // Pages that were a hardware buffer's put back on anonymous memory with their contents, before the buffer is dropped (a lazy pool's swap that failed part way, or an import
 // that failed after the copy): left on the dropped buffer, they would stay pinned and, on a Retroid Pocket 5, uncached for the CPU while the game goes on using the memory
 static void copy_back(uint8_t *mem, uint64_t size) {   // no game write under it: a pool being made, or one the game has removed
-    uint8_t *save = malloc(size); if (save) memcpy(save, mem, size);
+    uint8_t *save = calloc(size, 1); if (save) copy_guest(save, mem, size);   // (calloc: a page left out reads zero back)
     mmap(mem, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
     if (save) { memcpy(mem, save, size); free(save); }
 }
@@ -638,6 +738,9 @@ static uint64_t zc_unplace(uint8_t *mem, uint64_t n, int lazy, const zcin_t *in)
 // lazy: a pool given its buffer when the GPU first uses it (pool_back). 0 on success; 1: lazy, and the dirty-page tracker does not hold the pages (nothing done); 2: lazy, and
 // the host wrote into them lately (nothing done, try later). On a failure p->left is the bytes from mem still on a dropped buffer's pages (zc_unplace). in: the pools
 // inside a lazy one, whose pages stay their own (pool_back; NULL: none); such a pool takes no slab's slot, which would go back to its slab half mapped if a piece failed
+#ifdef DM_LINUX
+static int dmabuf_zc(void); static int dmabuf_type(uint32_t bits);   // below zc_off (SPEC §5 v2)
+#endif
 static int pool_zero_copy(vkpool_t *p, uint8_t *mem, uint64_t size, int lazy, const zcin_t *in) {
     slab_t *sl; uint32_t si; size_t done = 0;
     // lazy: the tracker's answer before a slab's slot, a kept buffer or a new one is taken. Asked only inside the swap, a pool the host keeps writing into (the game's
@@ -652,26 +755,47 @@ static int pool_zero_copy(vkpool_t *p, uint8_t *mem, uint64_t size, int lazy, co
         if (rc != -5 && rc != -6) return rc == 1 || rc == 2 ? rc : -1;   // the tracker's answer, the same for a buffer of its own
         mem_diag_zc(11, "mmap-fixed slab", size, "errno", errno);   // (the old pages are still there: a buffer of its own)
     }
+#ifdef DM_LINUX
+    if (dmabuf_zc()) {   // SPEC §5 v2: the buffer is a VkDeviceMemory dma-buf export (probe 2026-11-28: cached mmap, coherent MAP_FIXED)
+        VkExternalMemoryBufferCreateInfo eb = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, NULL, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+        VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, &eb, 0, size, POOL_USAGE, VK_SHARING_MODE_EXCLUSIVE};
+        if (vkCreateBuffer(V.dev, &bi, NULL, &p->buf)) { VKLOG("[RED] dma-buf pool %llu KB: vkCreateBuffer failed", (unsigned long long)(size >> 10)); return -1; }
+        VkMemoryRequirements mr; vkGetBufferMemoryRequirements(V.dev, p->buf, &mr);
+        int t = dmabuf_type(mr.memoryTypeBits);
+        if (t < 0) { VKLOG("[RED] dma-buf pool %llu KB: no exportable type for the buffer's memoryTypeBits %#x", (unsigned long long)(size >> 10), mr.memoryTypeBits); vkDestroyBuffer(V.dev, p->buf, NULL); p->buf = VK_NULL_HANDLE; return -1; }
+        VkMemoryDedicatedAllocateInfo ded = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, NULL, VK_NULL_HANDLE, p->buf};
+        VkExportMemoryAllocateInfo ema = {VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, &ded, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &ema, mr.size, (uint32_t)t};
+        if (vkAllocateMemory(V.dev, &ai, NULL, &p->mem)) { VKLOG("[RED] dma-buf pool %llu KB: vkAllocateMemory failed", (unsigned long long)(size >> 10)); vkDestroyBuffer(V.dev, p->buf, NULL); p->buf = VK_NULL_HANDLE; return -1; }
+        if (vkBindBufferMemory(V.dev, p->buf, p->mem, 0)) { VKLOG("[RED] dma-buf pool %llu KB: vkBindBufferMemory failed", (unsigned long long)(size >> 10)); vkFreeMemory(V.dev, p->mem, NULL); vkDestroyBuffer(V.dev, p->buf, NULL); p->mem = VK_NULL_HANDLE; p->buf = VK_NULL_HANDLE; return -1; }
+        PFN_vkGetMemoryFdKHR getFd = (PFN_vkGetMemoryFdKHR)vkGetDeviceProcAddr(V.dev, "vkGetMemoryFdKHR");
+        int fd = -1; VkMemoryGetFdInfoKHR gf = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, NULL, 0, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+        gf.memory = p->mem;
+        if (!getFd || getFd(V.dev, &gf, &fd) || fd < 0) { VKLOG("[RED] dma-buf pool %llu KB: vkGetMemoryFdKHR failed", (unsigned long long)(size >> 10)); vkFreeMemory(V.dev, p->mem, NULL); vkDestroyBuffer(V.dev, p->buf, NULL); p->mem = VK_NULL_HANDLE; p->buf = VK_NULL_HANDLE; return -1; }
+        // copy the pool's current contents into the buffer's pages (zc_fill maps the fd per slice), then those pages ARE the pool's
+        zcfill_t f = {fd, 0, NULL, 0, in}; int rc = zc_place(mem, size, &f, lazy, &done);
+        close(fd);   // the MAP_FIXED mappings live on without the fd
+        if (rc) { mem_diag_zc(6, "mmap-fixed dmabuf", size, "errno", errno); p->left = zc_unplace(mem, done, lazy, in); vkFreeMemory(V.dev, p->mem, NULL); vkDestroyBuffer(V.dev, p->buf, NULL); p->mem = VK_NULL_HANDLE; p->buf = VK_NULL_HANDLE; return rc == 1 || rc == 2 ? rc : -1; }
+        p->ahb = NULL; p->boff = 0; p->slab = NULL; p->slot = 0; p->zero_copy = 1;
+        return 0;
+    }
+#endif
     AHardwareBuffer_Desc d = {(uint32_t)size, 1, 1, AHARDWAREBUFFER_FORMAT_BLOB,
-        AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER, 0, 0, 0};
+        zc_cpu_usage() | AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER, 0, 0, 0};
     if (size > 0xffffffffull) { mem_diag_zc(0, "size", size, "limit", -1); return -1; }
     zcfree_t re; int reuse = zcf_take(size, &re);
     AHardwareBuffer *ahb = reuse ? re.ahb : NULL; int ar = reuse ? 0 : AHardwareBuffer_allocate(&d, &ahb);
     if (ar) { mem_diag_zc(1, "AHardwareBuffer_allocate", size, "return", ar); return -1; }
 #define ZC_DROP() do { if (reuse) zcf_free_now(&re); else AHardwareBuffer_release(ahb); } while (0)
-    int sv[2]; if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) {
-        mem_diag_zc(2, "socketpair", size, "errno", errno); ZC_DROP(); return -1; }
-    int fds[16], nfd = -1;
-    ar = AHardwareBuffer_sendHandleToUnixSocket(ahb, sv[0]);
-    if (!ar) { nfd = recv_fds(sv[1], fds, 16); if (nfd < 1) mem_diag_zc(4, "recv_fds", size, "return", nfd); }
-    else mem_diag_zc(3, "AHardwareBuffer_sendHandleToUnixSocket", size, "return", ar);
-    close(sv[0]); close(sv[1]);
-    if (nfd < 1) { ZC_DROP(); return -1; }
+    int why = 4; int fd = ahb_fd(ahb, &why);
+    if (fd < 0) {   // the stage says which step of ahb_fd it was, and the name says the same: 2 socketpair, 3 the handle never arrived, 4 nothing usable came back
+        static const char *const stage_name[] = {"ahb_fd", "ahb_fd", "socketpair", "AHardwareBuffer_sendHandleToUnixSocket", "recv_fds"};
+        mem_diag_zc(why, why >= 0 && why < 5 ? stage_name[why] : "ahb_fd", size, "return", fd); ZC_DROP(); return -1; }
     // copy the pool's current contents into the buffer through a temporary mapping, then put the buffer's pages at the pool's address
-    zcfill_t f = {fds[0], 0, NULL, 0, in}; int rc = zc_place(mem, size, &f, lazy, &done);
+    zcfill_t f = {fd, 0, NULL, 0, in}; int rc = zc_place(mem, size, &f, lazy, &done);
     if (rc == -5) mem_diag_zc(5, "mmap-temporary", size, "errno", errno);
     else if (rc == -6) mem_diag_zc(6, "mmap-fixed", size, "errno", errno);
-    for (int i = 0; i < nfd; i++) close(fds[i]);
+    close(fd);
     if (rc) { p->left = zc_unplace(mem, done, lazy, in); ZC_DROP(); return rc == 1 || rc == 2 ? rc : -1; }   // (a slice swapped before the failing one goes back first)
 #undef ZC_DROP
     if (reuse) { p->buf = re.buf; p->mem = re.mem; p->ahb = ahb; p->zero_copy = 1; return 0; }   // imported already
@@ -684,9 +808,7 @@ static int pool_zero_copy(vkpool_t *p, uint8_t *mem, uint64_t size, int lazy, co
     else {
         VkMemoryDedicatedAllocateInfo ded = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, NULL, VK_NULL_HANDLE, p->buf};   // the driver requires a dedicated allocation for an imported AHardwareBuffer
         VkImportAndroidHardwareBufferInfoANDROID imp = {VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID, &ded, ahb};
-        uint32_t mt = vk_mem_type(ap.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
-        if (mt == UINT32_MAX) mt = vk_mem_type(ap.memoryTypeBits, 0, 0);
-        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &imp, ap.allocationSize, mt};
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &imp, ap.allocationSize, vk_mem_type(ap.memoryTypeBits, 0, 0)};
         if ((vr = vkAllocateMemory(V.dev, &ai, NULL, &p->mem))) { mem_diag_zc(9, "vkAllocateMemory", size, "VkResult", vr); p->mem = VK_NULL_HANDLE; }
         else if ((vr = vkBindBufferMemory(V.dev, p->buf, p->mem, 0))) { mem_diag_zc(10, "vkBindBufferMemory", size, "VkResult", vr); vkFreeMemory(V.dev, p->mem, NULL); p->mem = VK_NULL_HANDLE; }   // (as slab_new)
         if (vr) { vkDestroyBuffer(V.dev, p->buf, NULL); p->buf = VK_NULL_HANDLE; }
@@ -713,12 +835,9 @@ static int pool_fd(const vkpool_t *p, int *own) {
     *own = 0;
     if (!p->zero_copy) return -1;
     if (p->slab) return ((slab_t *)p->slab)->fd;
-    int sv[2], fds[16], nfd = -1; if (!p->ahb || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) return -1;
-    if (!AHardwareBuffer_sendHandleToUnixSocket(p->ahb, sv[0])) nfd = recv_fds(sv[1], fds, 16);
-    close(sv[0]); close(sv[1]);
-    for (int k = 1; k < nfd; k++) close(fds[k]);
-    if (nfd < 1) return -1;
-    *own = 1; return fds[0];
+    int fd = ahb_fd(p->ahb, NULL);
+    if (fd < 0) return -1;
+    *own = 1; return fd;
 }
 // A zero-copy pool's dma-buf mapped again over [mem, mem+len) in one piece per chunk, read-only (nvn_dirty_defrag: the mappings its protection split never merge), but for
 // the pools inside it, whose pages stay their own. 0 = done; 1 = nothing mapped (no pool is exactly [mem, mem+len): a pool not whole host pages, whose tracked range is
@@ -766,7 +885,7 @@ static void pool_copy_back(vkpool_t *p) {
         uint64_t n = e - a; int ok = 0;
         if (fd >= 0) {
             uint8_t *tmp = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, off);
-            if (tmp != MAP_FAILED) { memcpy(tmp, mem, n); munmap(tmp, n); ok = mmap(mem, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, off) == mem; }
+            if (tmp != MAP_FAILED) { copy_guest(tmp, mem, n); munmap(tmp, n); ok = mmap(mem, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, off) == mem; }
             if (own) close(fd);
             if (!ok) { static int said; if (!said++) VKLOG("[RED] memory pool %p +%#llx inside another pool: its pages could not go back to that pool's buffer (errno %d): anonymous memory, which the outer pool's next remap replaces", (void *)mem, (unsigned long long)n, errno); }
         }
@@ -781,7 +900,9 @@ static void pool_copy_back(vkpool_t *p) {
 // A gralloc may refuse a BLOB of exactly ZC_CHUNK bytes: an OPPO Pad on Android 15 answers AHardwareBuffer_allocate with 3 (bad value) for 256 MB, so every 256 MB pool
 // fell back to the copied path (768 MB of GPU copies before each submission, 2 fps). The chunk is therefore probed once, before the first pool: ZC_CHUNK if this gralloc
 // takes it, else half of it, and so on down to 32 MB. A device that takes ZC_CHUNK is unchanged; one that refuses it gets its pools cut evenly instead of copied.
-// DM_VK_ZC_CHUNK_MB=<n> sets the chunk in MB and skips the probe
+// DM_VK_ZC_CHUNK_MB=<n> asks for the chunk in MB: the probe starts there, so a gralloc that refuses it halves the chunk as it would the default's
+// (a 1024 MB ask on the OnePlus SM8750's snapalloc refused: its allocator service aborts on a BLOB of 812 MB, and the game's 1 GiB pool then fell back
+// to a copied pool, whose GPU copy is refreshed before every submission)
 static uint64_t zc_probe(uint64_t size) {   // asks the gralloc for a BLOB of that size, and gives it back
     AHardwareBuffer_Desc d = {(uint32_t)size, 1, 1, AHARDWAREBUFFER_FORMAT_BLOB,
         AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER, 0, 0, 0};
@@ -792,10 +913,10 @@ static uint64_t zc_probe(uint64_t size) {   // asks the gralloc for a BLOB of th
 }
 static uint64_t zc_chunk_work_out(void) {   // the probe itself: a hardware buffer per size tried, on the thread that first needs it
     const char *e = getenv("DM_VK_ZC_CHUNK_MB"); long mb = e ? atol(e) : 0;
-    if (mb > 0) return (uint64_t)mb << 20;   // (asked for by hand: no probe, no line)
-    uint64_t v = ZC_CHUNK;
+    uint64_t want = mb > 0 ? (uint64_t)mb << 20 : ZC_CHUNK, v = want;
     for (; v > (1ull << 25) && !zc_probe(v); v /= 2) { }
-    if (v != ZC_CHUNK) LOG("[vk] this gralloc refuses %llu MB: memory pools are cut into %llu MB chunks", (unsigned long long)(ZC_CHUNK >> 20), (unsigned long long)(v >> 20));
+    if (v != want) LOG("[vk] this gralloc refuses %llu MB%s: memory pools are cut into %llu MB chunks", (unsigned long long)(want >> 20),
+                       mb > 0 ? " (DM_VK_ZC_CHUNK_MB)" : "", (unsigned long long)(v >> 20));
     return v;
 }
 static uint64_t zc_chunk(void) {
@@ -836,12 +957,11 @@ static uint64_t read_ns(const uint8_t *p, size_t n) {
 static int zc_uncached(void) {
     static int v = -1; if (v >= 0) return v;
     enum { N = 1 << 20 }; v = 0;
-    AHardwareBuffer_Desc d = {N, 1, 1, AHARDWAREBUFFER_FORMAT_BLOB, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER, 0, 0, 0};
+    AHardwareBuffer_Desc d = {N, 1, 1, AHARDWAREBUFFER_FORMAT_BLOB, zc_cpu_usage() | AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER, 0, 0, 0};
     AHardwareBuffer *ahb = NULL; if (AHardwareBuffer_allocate(&d, &ahb)) return v;
-    int sv[2], fds[16], nfd = -1;
-    if (!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) { if (!AHardwareBuffer_sendHandleToUnixSocket(ahb, sv[0])) nfd = recv_fds(sv[1], fds, 16); close(sv[0]); close(sv[1]); }
-    uint8_t *a = nfd >= 1 ? mmap(NULL, N, PROT_READ | PROT_WRITE, MAP_SHARED, fds[0], 0) : MAP_FAILED, *m = malloc(N);
-    for (int i = 0; i < nfd; i++) close(fds[i]);
+    int fd = ahb_fd(ahb, NULL);
+    uint8_t *a = fd >= 0 ? mmap(NULL, N, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED, *m = malloc(N);
+    if (fd >= 0) close(fd);
     if (a != MAP_FAILED && m) {
         memset(a, 1, N); memset(m, 1, N);
         uint64_t ta = read_ns(a, N), tm = read_ns(m, N); v = ta > 4 * tm;
@@ -855,7 +975,60 @@ static int zc_uncached(void) {
 // DM_VK_ZEROCOPY_MAX_MB=<n>: pools bigger than n MB are copied, not zero-copy, and kept whole (a copied pool takes no hardware buffer, so no chunks). The Legion Y700
 // 2023's gralloc aborts the process (no error returned) allocating a hardware buffer for Unicorn Overlord's 860 MB pool, while its pools up to 250 MB are fine
 static int zc_over(uint64_t size) { static uint64_t m = 1; if (m == 1) { const char *e = getenv("DM_VK_ZEROCOPY_MAX_MB"); m = e && atoi(e) > 0 ? (uint64_t)atoi(e) << 20 : 0; } return m && size > m; }
-static int zc_off(void) { static int v = -1; if (v < 0) v = getenv("DM_VK_NO_ZEROCOPY") != NULL; return v; }   // DM_VK_NO_ZEROCOPY (set at all): every pool copied
+#ifdef DM_LINUX
+// SPEC §5 v2: the pools' buffers are VkDeviceMemory dma-buf exports instead of AHardwareBuffers. Probed on this
+// device 2026-11-28 (turnip kgsl, Adreno 830v1): both extensions present; all three HOST_VISIBLE memory types export
+// fds; the exported memory's mmap reads at malloc speed (20.4 vs 20.3 GB/s = truly cached; the RP5 AHB precedent
+// read 1.7-1.9 GB/s); MAP_FIXED over a live mapping is GPU→CPU coherent with no sync ioctl (20/20, mean 589 us) and
+// CPU→GPU coherent (zc_fill's direction); DMA_BUF_IOCTL_SYNC works as a fallback. The device-only memory type's
+// vkGetMemoryFdKHR SIGSEGVs in kgsl_bo_export_dmabuf — never asked there (probed in probe/dmabuf_probe.c).
+static uint32_t g_dmabuf_types_ok; static int g_dmabuf_types_done;
+static void dmabuf_types(void) {   // which HOST_VISIBLE memory types export dma-buf fds, probed once (1 MiB each)
+    if (g_dmabuf_types_done) return; g_dmabuf_types_done = 1;
+    VkPhysicalDeviceMemoryProperties mp; vkGetPhysicalDeviceMemoryProperties(V.pd, &mp);
+    PFN_vkGetMemoryFdKHR getFd = (PFN_vkGetMemoryFdKHR)vkGetDeviceProcAddr(V.dev, "vkGetMemoryFdKHR");
+    if (!getFd) return;
+    for (uint32_t t = 0; t < mp.memoryTypeCount && t < 32; t++) {
+        uint32_t f = mp.memoryTypes[t].propertyFlags;
+        if (!(f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) continue;   // the device-only type: getFd is the driver's SIGSEGV
+        VkExportMemoryAllocateInfo ema = {VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, NULL, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &ema, 1 << 20, t};
+        VkDeviceMemory m;
+        if (vkAllocateMemory(V.dev, &ai, NULL, &m)) continue;
+        int fd = -1; VkMemoryGetFdInfoKHR gf = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, NULL, 0, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+        gf.memory = m;
+        if (!getFd(V.dev, &gf, &fd) && fd >= 0) { g_dmabuf_types_ok |= 1u << t; close(fd); }
+        vkFreeMemory(V.dev, m, NULL);
+    }
+    if (!g_dmabuf_types_ok) VKLOG("[RED] dma-buf: no HOST_VISIBLE memory type exports an fd (SPEC §5 v2 stays off)");
+}
+static int dmabuf_type(uint32_t bits) {   // best exportable host-visible type for a buffer's requirements: cached, then plain visible
+    dmabuf_types();
+    VkPhysicalDeviceMemoryProperties mp; vkGetPhysicalDeviceMemoryProperties(V.pd, &mp);
+    int cached = -1, vis = -1;
+    for (uint32_t t = 0; t < mp.memoryTypeCount && t < 32; t++) {
+        if (!(bits & (1u << t)) || !(g_dmabuf_types_ok & (1u << t))) continue;
+        uint32_t f = mp.memoryTypes[t].propertyFlags;
+        if (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) { if (cached < 0) cached = (int)t; }
+        else if (vis < 0) vis = (int)t;
+    }
+    return cached >= 0 ? cached : vis;
+}
+// DM_VK_DMABUF_ZC=0 turns it back off. Default ON after acceptance (2026-11-28: the user's
+// visual check of the MvDK boot/title at 60/30 fps and the audible run; 13 sentinels also runs
+// its whole 180 s at 58 fps where v1 crashed) — the probe + the per-pool "zero-copy" lines are
+// the evidence trail; DM_VK_POOL_READBACK_RANGES stays on for any pool that is still copied.
+static int dmabuf_zc(void) {
+    static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_DMABUF_ZC"); v = e ? atoi(e) : 1; } return v;
+}
+#endif
+static int zc_off(void) {
+#ifdef DM_LINUX
+    return !dmabuf_zc();   // v1 copied pools until DM_VK_DMABUF_ZC=1 turns the dma-buf v2 on (SPEC §5); Android keeps the AHB route
+#else
+    static int v = -1; if (v < 0) v = getenv("DM_VK_NO_ZEROCOPY") != NULL; return v;
+#endif
+}   // DM_VK_NO_ZEROCOPY (set at all): every pool copied
 void mtl_pool_add(const void *mem, uint64_t size) {
     vk_init();
     if (!size) return;
@@ -1004,8 +1177,10 @@ static int pool_back(vkpool_t *p, uint64_t serial) {
     }
     return rc;
 }
+static void cross_drop_pool(uint64_t base);
 void mtl_pool_del(const void *mem) {
     if (pool_log_on()) VKLOG("memory pool %p finalized (present %llu)", mem, (unsigned long long)mtl_last_fence());
+    cross_drop_pool((uint64_t)(uintptr_t)mem);
     for (;;) {   // every chunk of the pool
         pthread_mutex_lock(&g_lazy_mu); pthread_mutex_lock(&g_nest_mu); pthread_rwlock_wrlock(&g_pool_mu);   // (lock order: g_lazy_mu, g_nest_mu, g_pool_mu)
         int i = 0; while (i < g_npool && g_pool[i].base != (uint64_t)(uintptr_t)mem) i++;
@@ -1061,11 +1236,11 @@ again:   // (pool_back found another pool in the entry: the one looked up was re
     if (!r)   // not in that one: the scan as before (pools over the same memory, and the range across two chunks it reports)
         for (int i = 0; i < g_npool; i++) if (addr >= g_pool[i].lo && addr + len <= g_pool[i].hi) { r = &g_pool[i]; break; }
                                            else if (addr >= g_pool[i].lo && addr < g_pool[i].hi && addr + len <= g_pool[i].end) across = 1;
-    if (r) { serial = r->serial; lazy = __atomic_load_n(&r->lazy, __ATOMIC_ACQUIRE); if (lazy == 1 && r->lazy_at && pool_ns() < r->lazy_at) lazy = 2; g = __atomic_load_n(&g_pool_gen, __ATOMIC_ACQUIRE) + 1; }
+    if (r) { serial = r->serial; lazy = __atomic_load_n(&r->lazy, __ATOMIC_ACQUIRE); if (lazy == 1 && r->lazy_at && pool_ns() < r->lazy_at) lazy = 2; }
     pthread_rwlock_unlock(&g_pool_mu);
     if (lazy && !back) return r;   // (not kept in the cache, which holds pools with their buffer)
     if (lazy == 2) r = NULL;   // its buffer could not be made (pool_back said why), for now or for good
-    else if (lazy) { int b = pool_back(r, serial); if (b > 0) goto again; if (b) r = NULL; else g = __atomic_load_n(&g_pool_gen, __ATOMIC_ACQUIRE) + 1; }
+    else if (lazy) { int b = pool_back(r, serial); if (b > 0) goto again; if (b) r = NULL; }
     if (r && back && !__atomic_load_n(&r->used, __ATOMIC_RELAXED) && !__atomic_exchange_n(&r->used, 1, __ATOMIC_RELAXED)) __atomic_fetch_add(&g_used_bytes, r->hi - r->lo, __ATOMIC_RELAXED);
     if (r) { if (c.gen != g) { memset(&c, 0, sizeof c); c.gen = g; } c.p[ck] = r; memmove(&c.last[1], &c.last[0], 3 * sizeof *c.last); c.last[0] = r; }
     if (!r && across) { static uint64_t n; uint64_t k = ++n; if (!(k & (k - 1))) LOG("[RED] [vk] %llu ranges across two chunks of a memory pool (DM_VK_ZC_CHUNK_MB; this one %#llx +%#llx): no buffer for them", (unsigned long long)k, (unsigned long long)addr, (unsigned long long)len); }
@@ -1083,7 +1258,6 @@ int vk_buf_at(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
 }
 int mtl_addr(uint64_t addr, uint64_t len, void **buf, uint64_t *off) {
     vkpool_t *p = pool_find(addr, len ? len : 1, 0);
-    if (!p) { uint64_t physical = 0; if (nvn_sparse_address_translate(addr, len ? len : 1, &physical)) { addr = physical; p = pool_find(addr, len ? len : 1, 0); } }
     if (!p) return 0;
     if (buf) *buf = (void *)(uintptr_t)p->lo; if (off) *off = addr - p->lo; return 1;
 }
@@ -1104,23 +1278,43 @@ void vk_pools_sync(VkCommandBuffer cb) { extern int g_prof_on; extern uint64_t g
     int diag = mem_diag_on(); uint64_t t = diag ? mem_diag_ns() : 0, bytes = diag ? g_sync_bytes : 0;
     vk_pools_sync_(cb); if (diag) mem_diag_note(1, t, g_sync_bytes - bytes);
     if (g_prof_on) { clock_gettime(CLOCK_MONOTONIC, &b); g_prof_ns[2] += (uint64_t)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec)); } }
+static void dc_cvac_range(const void *addr, size_t len) {
+#if defined(__aarch64__)
+    uintptr_t a = (uintptr_t)addr & ~(uintptr_t)63, e = ((uintptr_t)addr + len + 63) & ~(uintptr_t)63;
+    for (; a < e; a += 64) __asm__ volatile("dc cvac, %0" :: "r"(a) : "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
+#else
+    (void)addr; (void)len;
+#endif
+}
 static void vk_pools_sync_(VkCommandBuffer cb) {
     (void)cb;
     int diag = mem_diag_on(); uint64_t ns[4] = {0}, amount[4] = {0};
     uint64_t reason_count[4] = {0}, reason_bytes[4] = {0};
+    int zc_flush = vk_quirk(VQ_ZC_FLUSH);   // Mali: CPU-cached AHB is not IO-coherent with the GPU
 #define SYNC_MEASURE(k, n, op) do { if (diag) { uint64_t t_ = mem_diag_ns(); op; ns[k] += mem_diag_ns() - t_; amount[k] += (n); } else { op; } } while (0)
     enum { BLK = 64 << 10 };
     pthread_rwlock_rdlock(&g_pool_mu);
     for (int i = 0; i < g_npool; i++) {
-        vkpool_t *p = &g_pool[i]; if (!p->shadow) continue;
+        vkpool_t *p = &g_pool[i];
+        int zc = !p->shadow && zc_flush && p->zero_copy;
+        if (!p->shadow && !zc) continue;
+        if (zc) { static int said; if (!said++) VKLOG("zero-copy CPU cache sync active (vendor %#x)", V.props.vendorID); }
         uint8_t *lo = (uint8_t *)(uintptr_t)p->lo; uint64_t size = p->hi - p->lo, st = nvn_dirty_now();
-        if (!p->baseline) { p->baseline = malloc(size); if (!p->baseline) die("[RED] [vk] copied-pool baseline allocation failed (%llu bytes)", (unsigned long long)size);
+        if (!zc && !p->baseline) { p->baseline = malloc(size); if (!p->baseline) die("[RED] [vk] copied-pool baseline allocation failed (%llu bytes)", (unsigned long long)size);
             p->synced = 0; if (mem_diag_on()) VKLOG("[memdiag] copy-back baseline allocated: %.2f MiB", size / 1048576.0); }
-        if (!p->span && (p->span = nvn_dirty_span(lo, size))) p->synced = 0;   // tracked only now: copied whole once more, protected
-        if (!p->synced || !p->span) {   // untracked: every sync copies all of it, as before
+        if (!p->span && (p->span = nvn_dirty_span(lo, size))) p->synced = 0;   // tracked only now: copied/flushed whole once more, protected
+        if (zc && !p->span) { static int said_untracked; if (!said_untracked++) VKLOG("zero-copy pool has no dirty span: all %llu bytes are cleaned on every submission", (unsigned long long)size); }
+        if (!p->synced || !p->span) {   // untracked: every sync copies/flushes all of it
             if (diag) { int reason = !p->synced ? 0 : 1; reason_count[reason]++; reason_bytes[reason] += size; }
             if (p->span) SYNC_MEASURE(1, size, nvn_dirty_protect(lo, size));
-            SYNC_MEASURE(2, size, memcpy(p->shadow, lo, size)); SYNC_MEASURE(3, size, memcpy(p->baseline, p->shadow, size)); pool_cache_sync(p, 0, 0, size); g_sync_bytes += size; g_sync_full++; p->synced = 1; p->baseline_complete = 0; p->stamp0 = p->stamp = st; continue; }
+            if (zc) {
+                SYNC_MEASURE(2, size, dc_cvac_range(lo, size));
+            } else {
+                SYNC_MEASURE(2, size, memcpy(p->shadow, lo, size)); SYNC_MEASURE(3, size, memcpy(p->baseline, p->shadow, size)); pool_cache_sync(p, 0, 0, size);
+            }
+            g_sync_bytes += size; g_sync_full++; p->synced = 1; p->baseline_complete = 0; p->stamp0 = p->stamp = st; continue;
+        }
         // judged against the sync before the last: a write whose fault took its generation before the last sync's stamp but stored it after that sync looked
         // at its block would otherwise never count (its page is writable from then on, and clean by every later stamp). A dirty block is copied twice
         uint64_t first = size, last = 0;
@@ -1129,17 +1323,22 @@ static void vk_pools_sync_(VkCommandBuffer cb) {
             uint64_t n = size - off < BLK ? size - off : BLK;
             if (!nvn_dirty_since_span(p->span, lo + off, n, p->stamp0)) continue;
             SYNC_MEASURE(1, n, nvn_dirty_protect(lo + off, n));
-            SYNC_MEASURE(2, n, memcpy(p->shadow + off, lo + off, n)); g_sync_bytes += n;
+            if (zc) {
+                SYNC_MEASURE(2, n, dc_cvac_range(lo + off, n));
+            } else {
+                SYNC_MEASURE(2, n, memcpy(p->shadow + off, lo + off, n));
+                if (p->baseline_complete) SYNC_MEASURE(3, n, memcpy(p->baseline + off, p->shadow + off, n));
+            }
+            g_sync_bytes += n;
             if (off < first) first = off; last = off + n;
-            if (p->baseline_complete) SYNC_MEASURE(3, n, memcpy(p->baseline + off, p->shadow + off, n));
         }
         // A full merge already refreshed the baseline; only uploaded blocks changed. A pool synced again with no merge since (no completion) takes a full snapshot.
         if (diag) { ns[0] += mem_diag_ns() - scan_start - (ns[1] + ns[2] + ns[3] - work_start); amount[0] += size; }
-        if (!p->baseline_complete) {
+        if (!zc && !p->baseline_complete) {
             if (diag) { int reason = p->flags & 0x2 ? 2 : 3; reason_count[reason]++; reason_bytes[reason] += size; }
             SYNC_MEASURE(3, size, memcpy(p->baseline, p->shadow, size));
         }
-        if (last) pool_cache_sync(p, 0, first, last);
+        if (!zc && last) pool_cache_sync(p, 0, first, last);
         p->baseline_complete = 0;
         p->stamp0 = p->stamp; p->stamp = st;
     }
@@ -1166,10 +1365,17 @@ static VkQueryPool g_tsq; uint64_t g_gpu_ns;
 // the size holds steady
 enum { CQ = 64 };
 static VkQueryPool g_cq;
+// Occlusion queries: one pool shared by every submission, its slots recycled by the completion thread with hostQueryReset (a device without it cannot give a
+// query back while later submissions use the pool, so it keeps the constant). One query per run of draws between two counter ops inside a pass, so the cost
+// follows the game's counter ops rather than its draws (FFR's hall: 506 reports and 563 queries a frame for 1425 draws)
+enum { OQ_N = 8192, OQ_DEFAULT = 1 };   // on by default: the counter exists for the game's own culling, so a profile opts out only when measured to lose
+static VkQueryPool g_oqpool; static int g_oq_precise;   // precise: exact sample counts, else a query answers only zero / nonzero (what a visibility test reads)
 #define SCRATCH_BLOCK (8u << 20)
 typedef struct { VkBuffer b; VkDeviceMemory m; uint8_t *p; VkDeviceSize size, used; } scratch_blk;
 typedef struct { int kind; void *a; void *b; } dfree_t;   // 0 buffer+memory, 1 image+memory, 2 view
-typedef struct { int kind; volatile uint32_t *val; uint32_t mode, v; uint64_t addr; uint32_t type; int q; } post_op;   // q: a timestamp counter's query in g_cq, or -1
+typedef struct { int kind; volatile uint32_t *val; uint32_t mode, v; uint64_t addr; uint32_t type; int q; uint64_t oq0; uint32_t oqn, oql; } post_op;   // q: a timestamp counter's query in g_cq, or -1
+// kind 3: a samples-passed report's segment (oq0/oqn its queries by sequence number, oql the draws of it that count one sample without a query, mode a reset
+// since the last report), added to the running count and written at its submission's completion; kind 4: a samples-passed reset's queries, given back unread
 struct vksub {
     VkCommandPool pool; VkCommandBuffer up, main; int up_used;
     VkCommandBuffer mains[MAIN_CBS]; int nmain_alloc, nmain_used, cb_err;
@@ -1291,6 +1497,14 @@ static void slots_init(void) {
     VkQueryPoolCreateInfo cqi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, NSLOT * CQ};
     if (!g_tsq || vkCreateQueryPool(V.dev, &cqi, NULL, &g_cq)) g_cq = VK_NULL_HANDLE;
     { const char *e = getenv("DM_VK_PASS_TIMES"); if (e && atoi(e)) { VkQueryPoolCreateInfo pq = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, NSLOT * PASSQ * 2}; if (vkCreateQueryPool(V.dev, &pq, NULL, &g_pq)) g_pq = VK_NULL_HANDLE; } }
+    { const char *e = getenv("DM_VK_OCCLUSION"); int want = e ? atoi(e) : OQ_DEFAULT;
+      const char *pe = getenv("DM_VK_OCCLUSION_PRECISE"); g_oq_precise = V.oq_precise && (!pe || atoi(pe));
+      if (want && V.has_hqreset && vkCmdBeginQuery && vkCmdEndQuery && vkResetQueryPool) {
+          VkQueryPoolCreateInfo oi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_OCCLUSION, OQ_N};
+          if (!vkCreateQueryPool(V.dev, &oi, NULL, &g_oqpool)) { vkResetQueryPool(V.dev, g_oqpool, 0, OQ_N); vk_oq_init(1, OQ_N);
+              VKLOG("occlusion queries: counted on the GPU (%s; a ring of %d; DM_VK_OCCLUSION=0: the constant)", g_oq_precise ? "precise counts" : "not precise: a nonzero count for any sample", OQ_N); } }
+      if (!g_oqpool) { vk_oq_init(0, OQ_N);
+          if (want) VKLOG("occlusion queries: %s: every samples-passed report writes the constant", V.has_hqreset ? "no occlusion query pool" : "no hostQueryReset"); } }
     for (int i = 0; i < NSLOT; i++) {
         // not TRANSIENT, and reset by command buffer (see slot_recycle)
         VkCommandPoolCreateInfo ci = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, V.qf};
@@ -1529,6 +1743,8 @@ static void begin_segment(int continuing) {
         int diag = mem_diag_on(); uint64_t t = diag ? mem_diag_ns() : 0;
         mtl_wait(g_fence, ~0ull); if (diag) mem_diag_note(0, t, 0);
         vk_pools_sync(NULL);
+    } else if (vk_quirk(VQ_ZC_FLUSH)) {
+        vk_pools_sync(NULL);
     }   // (after the completion thread's copy-back of the last submission, not only its GPU work)
     if (g_tsq) { vkCmdResetQueryPool(s->main, g_tsq, 2 * (uint32_t)g_cur, 2); vkCmdWriteTimestamp(s->main, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_tsq, 2 * (uint32_t)g_cur); }
     if (g_cq) vkCmdResetQueryPool(s->main, g_cq, (uint32_t)g_cur * CQ, CQ);
@@ -1544,6 +1760,26 @@ void mtl_sub_counter(uint64_t addr, uint32_t type) {
     if (g_cq && (type == 0 || type == 0x10) && s->ncq < CQ) { q = g_cur * CQ + s->ncq++; vkCmdWriteTimestamp(vk_cmd(), VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_cq, (uint32_t)q); }
     post((post_op){2, NULL, 0, 0, addr, type, q});
 }
+// ---- samples-passed (occlusion) counting: the replay records the queries here, the completion thread adds them up (gfx_vk_occlusion.inc) ----
+// A committed draw: begins the query its run of draws counts into, if none is open in this pass. Off, or a segment no report reads, this does nothing
+void vk_oq_begin_draw(void) { int q = vk_oq_draw(); if (q >= 0) vkCmdBeginQuery(vk_cmd(), g_oqpool, (uint32_t)q, g_oq_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0); }
+// A query lives inside one render pass instance: it ends at the pass end, and at a report or reset that falls inside the pass
+void vk_oq_end_pass(void) { int q = vk_oq_close(); if (q >= 0) vkCmdEndQuery(vk_cmd(), g_oqpool, (uint32_t)q); }
+void vk_oq_draw_skipped(void) { vk_oq_lost(); }   // a draw the replay left out while counting: what is not known reads as visible
+int vk_oq_enabled(void) { return vk_oq_on(); }   // the walker's gate: off, a samples-passed reset stays the no-op it was and no extra post op is made
+int vk_oq_stats_line(char *b, size_t n, double frames) { int r = vk_oq_stats(b, n, frames); vk_oq_stats_clear(); return r; }   // the replay statistics' occlusion line, per window (gfx_vk_present.c)
+void vk_sub_samples_reset(void) {   // OP_RESET_COUNTER(SAMPLES_PASSED): only its unread queries need an op; the zero rides the next report
+    vk_oq_end_pass();
+    oq_seg s; vk_oq_reset(&s);
+    if (s.nq) post((post_op){4, NULL, 0, 0, 0, NVN_COUNTER_TYPE_SAMPLES_PASSED, -1, s.q0, s.nq, 0});
+}
+int vk_sub_samples_passed(uint64_t addr) {   // OP_REPORT_COUNTER(SAMPLES_PASSED): 1 counted, 0 the constant (the render condition's kind depends on it)
+    vk_oq_end_pass();
+    oq_seg s;
+    if (vk_oq_report(&s)) { post((post_op){3, NULL, s.fresh, 0, addr, NVN_COUNTER_TYPE_SAMPLES_PASSED, -1, s.q0, s.nq, s.lost}); return 1; }
+    post((post_op){2, NULL, 0, 0, addr, NVN_COUNTER_TYPE_SAMPLES_PASSED, -1, 0, 0, 0});   // the constant, as before (off, or no reset before it)
+    return 0;
+}
 static VkMemoryBarrier2 full_barrier(void) {
     return (VkMemoryBarrier2){VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, NULL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
                               VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
@@ -1553,8 +1789,6 @@ void vk_img_barrier_all(VkCommandBuffer cb) {
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &b, 0, NULL, 0, NULL);
 }
 void vk_gpu_wrote(uint64_t a, uint64_t n);
-// How much of [addr, addr+len) the chunk holding addr covers (0 when there is none): a pool over ZC_CHUNK is made of chunks, each with a buffer of its own, so a range that runs
-// over a chunk's end has no single buffer for it (vk_buf_at fails on it). The copy paths below do such a range in pieces, one per chunk.
 static uint64_t chunk_span(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
     vkpool_t *p = vk_pool_of(addr, 1);   // the chunk the address is in (pool_find: the last pool by lo that starts at or below it)
     if (!p || !p->buf) return 0;
@@ -1566,63 +1800,72 @@ static uint64_t chunk_span(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceS
 // The same, for the callers outside this file: how much of [addr, addr+len) the chunk holding addr covers (0 when there is none). A range that runs over a chunk's end
 // has no single buffer for it (the paths that need one check the length against it and report the range as dropped)
 uint64_t vk_chunk_span(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) { return chunk_span(addr, len, buf, off); }
+
+static int pool_range_ok(uint64_t a, uint64_t n, uint64_t *first_ser, uint64_t *last_ser) {
+    if (!n || n > UINT64_MAX - a) return 0;
+    vkpool_t *p0 = vk_pool_of(a, 1); if (!p0 || !p0->buf || n > p0->end - a) return 0;
+    uint64_t fser = p0->serial, lser = p0->serial, done = p0->hi - a;
+    while (done < n) {
+        vkpool_t *p = vk_pool_of(a + done, 1);
+        if (!p || !p->buf || p->base != p0->base) return 0;
+        lser = p->serial;
+        done += p->hi - (a + done);
+    }
+    if (first_ser) *first_ser = fser;
+    if (last_ser) *last_ser = lser;
+    return 1;
+}
 void mtl_sub_copy(uint64_t src, uint64_t dst, uint64_t n) {
     VkBuffer sb, db; VkDeviceSize so, dof;
     if (!n) return;
-    if (vk_buf_at(src, n, &sb, &so) && vk_buf_at(dst, n, &db, &dof)) {   // the whole range fits in one buffer on each side: one copy
+    if (vk_buf_at(src, n, &sb, &so) && vk_buf_at(dst, n, &db, &dof)) {
         vk_end_pass_land();
         VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
         VkBufferCopy r = {so, dof, n}; vkCmdCopyBuffer(cb, sb, db, 1, &r);
         vk_img_barrier_all(cb); vk_gpu_wrote(dst, n);
         return;
     }
-    if (nvn_sparse_address_pool(src, 1) && vk_buf_at(dst, n, &db, &dof)) {
-        // Non-contiguous sparse virtual source: gather pages into scratch so GPU->GPU copy stays contiguous.
-        uint8_t *tmp = vk_scratch(n, 16, &sb, &so);
-        if (!tmp) return;
-        nvn_sparse_address_copy(src, tmp, n);
-        vk_end_pass_land();
-        VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
-        VkBufferCopy r = {so, dof, n}; vkCmdCopyBuffer(cb, sb, db, 1, &r);
-        vk_img_barrier_all(cb); vk_gpu_wrote(dst, n);
-        return;
+    if (!pool_range_ok(src, n, NULL, NULL) || !pool_range_ok(dst, n, NULL, NULL) || (dst > src && dst < src + n)) {
+        VKRED_ONCE(1, "buffer copy outside the memory pools (%#llx → %#llx, %llu bytes)", (unsigned long long)src, (unsigned long long)dst, (unsigned long long)n); return;
     }
-    // a range that runs over a chunk's end: one copy per chunk, as far as both sides' chunks cover
-    for (uint64_t done = 0; done < n; ) {
-        VkBuffer cs, cd; VkDeviceSize co, cod;
-        uint64_t ns = chunk_span(src + done, n - done, &cs, &co), nd = chunk_span(dst + done, n - done, &cd, &cod);
-        if (!ns || !nd) { VKRED_ONCE(1, "buffer copy outside the memory pools (%#llx → %#llx, %llu bytes)", (unsigned long long)src, (unsigned long long)dst, (unsigned long long)n); return; }
-        uint64_t m = ns < nd ? ns : nd;   // the piece both sides' chunks cover
-        vk_end_pass_land();
-        VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
-        VkBufferCopy r = {co, cod, m}; vkCmdCopyBuffer(cb, cs, cd, 1, &r);
-        vk_img_barrier_all(cb); vk_gpu_wrote(dst + done, m);
-        done += m;
+    vk_end_pass_land();
+    VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
+    uint64_t done = 0;
+    while (done < n) {
+        vkpool_t *sp = vk_pool_of(src + done, 1), *dp = vk_pool_of(dst + done, 1);
+        if (!sp || !dp || !sp->buf || !dp->buf) break;
+        uint64_t sa = sp->hi - (src + done), da = dp->hi - (dst + done);
+        uint64_t step = n - done; if (sa < step) step = sa; if (da < step) step = da;
+        VkBufferCopy r = {(VkDeviceSize)(src + done - sp->lo + sp->boff), (VkDeviceSize)(dst + done - dp->lo + dp->boff), step};
+        vkCmdCopyBuffer(cb, sp->buf, dp->buf, 1, &r);
+        done += step;
     }
+    vk_img_barrier_all(cb); vk_gpu_wrote(dst, n);
 }
 void mtl_sub_fill(uint64_t dst, uint64_t n, uint32_t value) {
     VkBuffer db; VkDeviceSize dof;
     if (!n) return;
-    if (vk_buf_at(dst, n, &db, &dof)) {   // the whole range fits in one buffer: one fill
+    if (vk_buf_at(dst, n, &db, &dof)) {
         vk_end_pass_land();
         VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
         vkCmdFillBuffer(cb, db, dof, n & ~3ull, value);
         vk_img_barrier_all(cb); vk_gpu_wrote(dst, n);
         return;
     }
-    for (uint64_t done = 0; done < n; ) {   // a range that runs over a chunk's end: one fill per chunk
-        VkBuffer fb; VkDeviceSize fo;
-        uint64_t m = chunk_span(dst + done, n - done, &fb, &fo);
-        if (!m) { VKRED_ONCE(2, "buffer fill outside the memory pools"); return; }
-        uint64_t f = m & ~3ull;   // a fill's size is a multiple of 4 (the last piece of a range that is not: the rest is left alone, as before)
-        if (!f) break;
-        vk_end_pass_land();
-        VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
-        vkCmdFillBuffer(cb, fb, fo, f, value);
-        vk_img_barrier_all(cb); vk_gpu_wrote(dst + done, f);
-        done += f;
+    if (!pool_range_ok(dst, n, NULL, NULL)) { VKRED_ONCE(2, "buffer fill outside the memory pools"); return; }
+    vk_end_pass_land();
+    VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
+    uint64_t done = 0, rem = n & ~3ull;
+    while (done < rem) {
+        vkpool_t *dp = vk_pool_of(dst + done, 1); if (!dp || !dp->buf) break;
+        uint64_t avail = dp->hi - (dst + done);
+        uint64_t step = rem - done < avail ? rem - done : avail;
+        if (step >= 4) vkCmdFillBuffer(cb, dp->buf, (VkDeviceSize)(dst + done - dp->lo + dp->boff), step & ~3ull, value);
+        done += step;
     }
+    vk_img_barrier_all(cb); vk_gpu_wrote(dst, n);
 }
+
 // an inline uniform update (UpdateUniformBuffer): the bytes are taken at record time, copied in GPU order from scratch memory
 // Inline uniform updates (UpdateUniformBuffer) are deferred instead of ending the render pass (as nvn_mtl.m's ubd_*): a copy cannot run inside a pass, and
 // ending it stores every attachment and loads it again in the next pass, which on a tiler is a round trip of the whole tile memory per update (Unity updates
@@ -1636,9 +1879,12 @@ void vk_end_pass_land(void);
 void vk_sub_update(uint64_t dst, const void *data, uint64_t n) {
     VkBuffer db, sb; VkDeviceSize dof, so;
     if (!n) return;
-    // only the first piece is looked up here: the update's range may run over a chunk's end, and the pieces are copied when the update lands (vk_ubd_land)
-    if (!vk_buf_at(dst, n, &db, &dof) && !chunk_span(dst, n, &db, &dof)) { VKRED_ONCE(3, "uniform update outside the memory pools"); return; }
-    // an update of exactly the range of a deferred one supersedes it: the older one goes (Unity rewrites the same few constant buffers before every draw,
+    if (!vk_buf_at(dst, n, &db, &dof)) {
+        vkpool_t *p0 = n <= UINT64_MAX - dst ? vk_pool_of(dst, 1) : NULL;
+        int ok = p0 && p0->buf && n <= p0->end - dst;
+        for (uint64_t d = ok ? p0->hi - dst : n; ok && d < n; ) { vkpool_t *p = vk_pool_of(dst + d, 1); if (!p || !p->buf || p->base != p0->base) ok = 0; else d += p->hi - (dst + d); }
+        if (!ok) { VKRED_ONCE(3, "uniform update outside the memory pools"); return; }
+    }   // an update of exactly the range of a deferred one supersedes it: the older one goes (Unity rewrites the same few constant buffers before every draw,
     // so the list keeps about one entry per buffer region, which keeps the landing to a few copies and the shadows cheap to build)
     for (int i = g_nubd - 1; i >= 0; i--) if (g_ubd[i].lo == dst && g_ubd[i].hi == dst + n) { free(g_ubd[i].own); memmove(&g_ubd[i], &g_ubd[i + 1], sizeof *g_ubd * (size_t)(g_nubd - i - 1)); g_nubd--; g_ubd_superseded++; break; }
     if (g_nubd == UBD_MAX) vk_end_pass_land();   // too many distinct ranges: they land now
@@ -1700,26 +1946,21 @@ void vk_ubd_land(VkCommandBuffer cb) {   // outside a render pass
     vk_img_barrier_all(cb);
     for (int i = 0; i < g_nubd; i++) {
         uint64_t dst = g_ubd[i].lo, n = g_ubd[i].hi - dst; VkBuffer db; VkDeviceSize dof;
-        if (nvn_sparse_address_pool(dst, n)) {
-            if (nvn_sparse_address_translate(dst, n, &dst) && vk_buf_at(dst, n, &db, &dof)) {
-                VkBufferCopy r = {g_ubd[i].so, dof, n}; vkCmdCopyBuffer(cb, g_ubd[i].sb, db, 1, &r); sub_gpu_wrote(dst, n);
-                continue;
-            }
-            uint64_t v = g_ubd[i].lo;
-            for (uint64_t done = 0; done < n; ) {
-                uint64_t ch = 0x1000 - ((v + done) & 0xFFF); if (ch > n - done) ch = n - done;
-                uint64_t pa = 0;
-                if (nvn_sparse_address_translate(v + done, ch, &pa) && vk_buf_at(pa, ch, &db, &dof)) {
-                    VkBufferCopy r = {g_ubd[i].so + done, dof, ch}; vkCmdCopyBuffer(cb, g_ubd[i].sb, db, 1, &r); sub_gpu_wrote(pa, ch);
-                } else vk_readback_unknown();
-                done += ch;
-            }
-            continue;
-        }
+        if (nvn_sparse_address_pool(dst, n) && !nvn_sparse_address_translate(dst, n, &dst)) { vk_readback_unknown(); continue; }
         if (vk_buf_at(dst, n, &db, &dof)) {
-            VkBufferCopy r = {g_ubd[i].so, dof, n}; vkCmdCopyBuffer(cb, g_ubd[i].sb, db, 1, &r); sub_gpu_wrote(dst, n);
-            continue;
-        }
+            VkBufferCopy r = {g_ubd[i].so, dof, n}; vkCmdCopyBuffer(cb, g_ubd[i].sb, db, 1, &r); sub_gpu_wrote(dst, n); vk_cross_invalidate(dst, n);
+        } else {
+            uint64_t done = 0; vkpool_t *p0 = vk_pool_of(dst, 1);
+            if (p0 && p0->buf && n <= p0->end - dst) {
+                while (done < n) {
+                    vkpool_t *p = vk_pool_of(dst + done, 1); if (!p || !p->buf || p->base != p0->base) break;
+                    uint64_t avail = p->hi - (dst + done), step = n - done < avail ? n - done : avail;
+                    VkBufferCopy r = {g_ubd[i].so + done, (VkDeviceSize)(dst + done - p->lo + p->boff), step};
+                    vkCmdCopyBuffer(cb, g_ubd[i].sb, p->buf, 1, &r);
+                    done += step;
+                }
+                if (done) { sub_gpu_wrote(dst, done); vk_cross_invalidate(dst, done); }
+            }       }
         for (uint64_t done = 0; done < n; ) {   // the update's range runs over a chunk's end: one copy per chunk
             uint64_t m = chunk_span(dst + done, n - done, &db, &dof);
             if (!m) break;
@@ -1729,10 +1970,247 @@ void vk_ubd_land(VkCommandBuffer cb) {   // outside a render pass
     g_ubd_landed += (uint64_t)g_nubd; g_nubd = 0; g_ubd_gen++;
 }
 int vk_ubd_overlaps(uint64_t a, uint64_t n) { for (int i = 0; i < g_nubd; i++) if (g_ubd[i].lo < a + n && a < g_ubd[i].hi) return 1; return 0; }
+// Pools over ZC_CHUNK are split into separate VkBuffers (chunks). Ranges that span a chunk boundary cannot be bound directly from one chunk:
+// Adreno / Turnip vertex fetch returns zeros past the first chunk's VkBuffer end (e.g. a mega-buffer's normal stream reading (0,0,0) -> normalize(0) = NaN).
+// A small LRU cache of device-local bridge buffers stitches the chunks via GPU vkCmdCopyBuffer, staying coherent with CPU writes (nvn_dirty write-protect
+// for static meshes; per-submission GPU refresh after repeated writes for streaming rings), GPU writes (vk_cross_invalidate), deferred inline updates
+// (vk_ubd_land), and pool finalization (cross_drop_pool).
+enum { CROSS_CAP = 16 };
+#define CROSS_MAX_ENTRY (64ull << 20)
+#define CROSS_MAX_TOTAL (128ull << 20)
+typedef struct {
+    uint64_t addr, len, pool_base, pool_end, first_serial, last_serial;
+    uint32_t pool_gen;
+    const void *dirty_span; uint64_t dirty_stamp;
+    int dirty_prot, dynamic, dirty_hits, gpu_dirty;
+    uint64_t sync_fence, last_use;
+    VkBuffer buf; VkDeviceMemory mem; VkDeviceSize cap;
+} cross_ent_t;
+static cross_ent_t g_cross[CROSS_CAP];
+static uint64_t g_cross_bytes, g_cross_seq, g_cross_copies, g_cross_hits;
+static int g_cross_live;
+static pthread_mutex_t g_cross_mu = PTHREAD_MUTEX_INITIALIZER;
+static int cross_copy_chunks(VkCommandBuffer cb, uint64_t addr, uint64_t len, VkBuffer dst, VkDeviceSize dst_off) {
+    uint64_t done = 0;
+    while (done < len) {
+        vkpool_t *p = vk_pool_of(addr + done, 1);
+        if (!p || !p->buf) return 0;
+        uint64_t avail = p->hi - (addr + done);
+        uint64_t step = len - done < avail ? len - done : avail;
+        VkBufferCopy r = {(VkDeviceSize)(addr + done - p->lo + p->boff), dst_off + done, step};
+        vkCmdCopyBuffer(cb, p->buf, dst, 1, &r);
+        done += step;
+    }
+    return 1;
+}
+static void cross_recount(void) {
+    int n = 0; for (int i = 0; i < CROSS_CAP; i++) if (g_cross[i].buf) n++;
+    __atomic_store_n(&g_cross_live, n, __ATOMIC_RELEASE);
+}
+static void cross_drop_pool(uint64_t base) {
+    if (!__atomic_load_n(&g_cross_live, __ATOMIC_ACQUIRE)) return;
+    VkBuffer fb[CROSS_CAP]; VkDeviceMemory fm[CROSS_CAP]; int nf = 0;
+    pthread_mutex_lock(&g_cross_mu);
+    for (int i = 0; i < CROSS_CAP; i++) if (g_cross[i].buf && g_cross[i].pool_base == base) {
+        fb[nf] = g_cross[i].buf; fm[nf] = g_cross[i].mem; nf++;
+        g_cross_bytes -= (uint64_t)g_cross[i].cap;
+        memset(&g_cross[i], 0, sizeof g_cross[i]);
+    }
+    cross_recount();
+    pthread_mutex_unlock(&g_cross_mu);
+    for (int i = 0; i < nf; i++) vk_defer_free_buffer(fb[i], fm[i]);
+}
+void vk_cross_invalidate(uint64_t a, uint64_t n) {
+    if (!n || a > UINT64_MAX - n || !__atomic_load_n(&g_cross_live, __ATOMIC_ACQUIRE)) return;
+    pthread_mutex_lock(&g_cross_mu);
+    for (int i = 0; i < CROSS_CAP; i++) {
+        cross_ent_t *e = &g_cross[i];
+        if (e->buf && e->addr < a + n && a < e->addr + e->len) e->gpu_dirty = 1;
+    }
+    pthread_mutex_unlock(&g_cross_mu);
+}
+static int cross_alloc_buf(VkDeviceSize cap, VkBuffer *ob, VkDeviceMemory *om) {
+    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, cap, POOL_USAGE, VK_SHARING_MODE_EXCLUSIVE};
+    VkBuffer b = VK_NULL_HANDLE; if (vkCreateBuffer(V.dev, &bi, NULL, &b)) return 0;
+    VkMemoryRequirements req; vkGetBufferMemoryRequirements(V.dev, b, &req);
+    uint32_t mt = vk_mem_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, req.size, mt};
+    VkDeviceMemory m = VK_NULL_HANDLE;
+    if (vkAllocateMemory(V.dev, &ai, NULL, &m) || vkBindBufferMemory(V.dev, b, m, 0)) {
+        if (m) vkFreeMemory(V.dev, m, NULL);
+        vkDestroyBuffer(V.dev, b, NULL);
+        return 0;
+    }
+    *ob = b; *om = m; return 1;
+}
+int vk_cross_buf(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
+    if (!addr || !len || len > UINT64_MAX - addr) return 0;
+    vkpool_t *p = vk_pool_of(addr, 1);
+    if (!p || !p->buf || p->hi >= p->end || len <= p->hi - addr) return 0;
+    if (len > p->end - addr) len = p->end - addr;
+    if (len <= p->hi - addr) return 0;
+    // Align the cached entry's base down to 16 bytes (still >= p->lo, same host page) so sub-range offsets preserve 2/4/8/16-byte alignment.
+    uint64_t a0 = (addr & ~15ull) >= p->lo ? (addr & ~15ull) : addr;
+    uint64_t len0 = len + (addr - a0);
+    if (len0 > p->end - a0) len0 = p->end - a0;
+    if (len0 > CROSS_MAX_ENTRY) {
+        VKRED_ONCE(178, "cross-chunk buffer %#llx +%#llx exceeds the %llu MiB bridge cap: not bridged",
+                   (unsigned long long)addr, (unsigned long long)len, (unsigned long long)(CROSS_MAX_ENTRY >> 20));
+        return 0;
+    }
+    uint64_t fser = 0, lser = 0;
+    if (!pool_range_ok(a0, len0, &fser, &lser)) return 0;
+    uint32_t pgen = vk_pool_gen();
+    uint64_t sub_f = g_fence + 1;
+    VkBuffer fb[CROSS_CAP]; VkDeviceMemory fm[CROSS_CAP]; int nf = 0;
+    uint64_t rel_a[CROSS_CAP], rel_n[CROSS_CAP]; int nrel = 0;
+    int idx = -1, need_full = 0; uint64_t old_len = 0, tail_len = 0;
+    uint64_t pbase = p->base, pend = p->end, phi = p->hi;
+    pthread_mutex_lock(&g_cross_mu);
+    // 1. Existing covering entry (exact or sub-range)
+    for (int i = 0; i < CROSS_CAP; i++) {
+        cross_ent_t *e = &g_cross[i];
+        if (e->buf && e->pool_base == pbase && e->addr <= addr && addr + len <= e->addr + e->len) { idx = i; break; }
+    }
+    // 2. Existing same-base entry that can be extended/grown in place
+    if (idx < 0) {
+        for (int i = 0; i < CROSS_CAP; i++) {
+            cross_ent_t *e = &g_cross[i];
+            if (e->buf && e->pool_base == pbase && e->addr == a0) { idx = i; break; }
+        }
+    }
+    if (idx >= 0) {
+        cross_ent_t *e = &g_cross[idx];
+        uint64_t need_len = a0 == e->addr && len0 > e->len ? len0 : e->len;
+        // Verify chunk serials if the pool table changed since this entry was built
+        if (e->pool_gen != pgen) {
+            uint64_t ef = 0, el = 0;
+            int same = pool_range_ok(e->addr, need_len, &ef, &el) && ef == e->first_serial && el == e->last_serial;
+            e->pool_gen = pgen;
+            if (!same) { e->first_serial = ef; e->last_serial = el; need_full = 1; }
+        }
+        if (need_len > (uint64_t)e->cap) {
+            // Reallocate with headroom so minor size increments reuse one buffer
+            VkDeviceSize ncap = (VkDeviceSize)((need_len + (need_len >> 3) + 0xffffull) & ~0xffffull);
+            if (ncap > CROSS_MAX_ENTRY) ncap = CROSS_MAX_ENTRY;
+            if (ncap < need_len) ncap = need_len;
+            if (e->dirty_prot && e->len) { rel_a[nrel] = e->addr; rel_n[nrel] = e->len; nrel++; e->dirty_prot = 0; }
+            fb[nf] = e->buf; fm[nf] = e->mem; nf++;
+            g_cross_bytes -= (uint64_t)e->cap;
+            e->buf = VK_NULL_HANDLE; e->mem = VK_NULL_HANDLE; e->cap = 0;
+            // Evict LRU siblings if total cap would be exceeded
+            while (g_cross_bytes + (uint64_t)ncap > CROSS_MAX_TOTAL) {
+                int vic = -1;
+                for (int j = 0; j < CROSS_CAP; j++) if (j != idx && g_cross[j].buf && (vic < 0 || g_cross[j].last_use < g_cross[vic].last_use)) vic = j;
+                if (vic < 0) break;
+                if (g_cross[vic].dirty_prot && g_cross[vic].len) { rel_a[nrel] = g_cross[vic].addr; rel_n[nrel] = g_cross[vic].len; nrel++; }
+                fb[nf] = g_cross[vic].buf; fm[nf] = g_cross[vic].mem; nf++;
+                g_cross_bytes -= (uint64_t)g_cross[vic].cap;
+                memset(&g_cross[vic], 0, sizeof g_cross[vic]);
+            }
+            VkBuffer nb; VkDeviceMemory nm;
+            if (!cross_alloc_buf(ncap, &nb, &nm)) { memset(e, 0, sizeof *e); cross_recount(); pthread_mutex_unlock(&g_cross_mu); goto fail_cleanup; }
+            e->buf = nb; e->mem = nm; e->cap = ncap; g_cross_bytes += (uint64_t)ncap;
+            e->len = need_len; e->first_serial = fser; e->last_serial = lser; e->pool_gen = pgen;
+            need_full = 1;
+        } else {
+            if (e->gpu_dirty || vk_ubd_overlaps(e->addr, need_len)) need_full = 1;
+            else if (e->dynamic || !e->dirty_span) { if (e->sync_fence != sub_f) need_full = 1; }
+            else if (nvn_dirty_since_span(e->dirty_span, (const void *)(uintptr_t)e->addr, e->len, e->dirty_stamp)) {
+                need_full = 1;
+                if (++e->dirty_hits >= 3) {
+                    e->dynamic = 1;
+                    if (e->dirty_prot) { rel_a[nrel] = e->addr; rel_n[nrel] = e->len; nrel++; e->dirty_prot = 0; }
+                }
+            }
+            if (!need_full && need_len > e->len) { old_len = e->len; tail_len = need_len - e->len; }
+            e->len = need_len;
+            if (tail_len || need_full) { e->first_serial = fser; e->last_serial = lser; }
+        }
+    } else {
+        VkDeviceSize ncap = (VkDeviceSize)((len0 + (len0 >> 3) + 0xffffull) & ~0xffffull);
+        if (ncap > CROSS_MAX_ENTRY) ncap = CROSS_MAX_ENTRY;
+        if (ncap < len0) ncap = len0;
+        for (int i = 0; i < CROSS_CAP; i++) if (!g_cross[i].buf) { idx = i; break; }
+        if (idx < 0) {
+            for (int i = 0; i < CROSS_CAP; i++) if (idx < 0 || g_cross[i].last_use < g_cross[idx].last_use) idx = i;
+            if (g_cross[idx].dirty_prot && g_cross[idx].len) { rel_a[nrel] = g_cross[idx].addr; rel_n[nrel] = g_cross[idx].len; nrel++; }
+            fb[nf] = g_cross[idx].buf; fm[nf] = g_cross[idx].mem; nf++;
+            g_cross_bytes -= (uint64_t)g_cross[idx].cap;
+            memset(&g_cross[idx], 0, sizeof g_cross[idx]);
+        }
+        while (g_cross_bytes + (uint64_t)ncap > CROSS_MAX_TOTAL) {
+            int vic = -1;
+            for (int j = 0; j < CROSS_CAP; j++) if (j != idx && g_cross[j].buf && (vic < 0 || g_cross[j].last_use < g_cross[vic].last_use)) vic = j;
+            if (vic < 0) break;
+            if (g_cross[vic].dirty_prot && g_cross[vic].len) { rel_a[nrel] = g_cross[vic].addr; rel_n[nrel] = g_cross[vic].len; nrel++; }
+            fb[nf] = g_cross[vic].buf; fm[nf] = g_cross[vic].mem; nf++;
+            g_cross_bytes -= (uint64_t)g_cross[vic].cap;
+            memset(&g_cross[vic], 0, sizeof g_cross[vic]);
+        }
+        VkBuffer nb; VkDeviceMemory nm;
+        if (!cross_alloc_buf(ncap, &nb, &nm)) { cross_recount(); pthread_mutex_unlock(&g_cross_mu); goto fail_cleanup; }
+        g_cross[idx] = (cross_ent_t){.addr = a0, .len = len0, .pool_base = pbase, .pool_end = pend, .first_serial = fser, .last_serial = lser,
+            .pool_gen = pgen, .buf = nb, .mem = nm, .cap = ncap};
+        g_cross_bytes += (uint64_t)ncap;
+        need_full = 1;
+        cross_recount();
+        static int nlog; if (nlog++ < 8)
+            VKLOG("cross-chunk buffer bridge #%d: %#llx +%#llx across chunk end %#llx (%.1f MiB buffer, %.1f MiB cached)",
+                  nlog, (unsigned long long)a0, (unsigned long long)len0, (unsigned long long)phi,
+                  (double)ncap / 1048576.0, (double)g_cross_bytes / 1048576.0);
+    }
+    cross_ent_t snap = g_cross[idx];
+    g_cross[idx].last_use = ++g_cross_seq;
+    pthread_mutex_unlock(&g_cross_mu);
+    for (int i = 0; i < nrel; i++) nvn_dirty_release((const void *)(uintptr_t)rel_a[i], rel_n[i]);
+    for (int i = 0; i < nf; i++) vk_defer_free_buffer(fb[i], fm[i]);
+    if (need_full || tail_len) {
+        vk_end_pass_land();
+        VkCommandBuffer cb = vk_cmd();
+        vk_img_barrier_all(cb);
+        // Take the stamp before protecting and copy after, so any concurrent CPU write during or after protect bumps gen > stamp and triggers a refresh next bind.
+        const void *sp = snap.dirty_span; uint64_t ts = snap.dirty_stamp; int prot = snap.dirty_prot;
+        if (need_full && !snap.dynamic) {
+            sp = nvn_dirty_span((const void *)(uintptr_t)snap.addr, snap.len);
+            if (sp) { uint64_t now = nvn_dirty_now(); nvn_dirty_protect((const void *)(uintptr_t)snap.addr, snap.len); ts = now; prot = 1; }
+        } else if (tail_len && !snap.dynamic && sp) {
+            uint64_t nts = nvn_dirty_now();
+            nvn_dirty_protect((const void *)(uintptr_t)(snap.addr + old_len), tail_len);
+            if (!nvn_dirty_since_span(sp, (const void *)(uintptr_t)snap.addr, old_len, ts)) ts = nts;
+            prot = 1;
+        }
+        uint64_t cp_addr = need_full ? snap.addr : snap.addr + old_len;
+        uint64_t cp_len = need_full ? snap.len : tail_len;
+        VkDeviceSize cp_off = need_full ? 0 : (VkDeviceSize)old_len;
+        int ok = cross_copy_chunks(cb, cp_addr, cp_len, snap.buf, cp_off);
+        vk_img_barrier_all(cb);
+        pthread_mutex_lock(&g_cross_mu);
+        if (g_cross[idx].buf == snap.buf) {
+            if (ok) {
+                g_cross[idx].dirty_span = sp; g_cross[idx].dirty_stamp = ts; g_cross[idx].dirty_prot = prot;
+                g_cross[idx].gpu_dirty = 0; g_cross[idx].sync_fence = sub_f;
+                g_cross_copies++;
+            } else {
+                g_cross[idx].gpu_dirty = 1;
+            }
+        }
+        pthread_mutex_unlock(&g_cross_mu);
+        if (!ok) return 0;
+    } else {
+        g_cross_hits++;
+    }
+    *buf = snap.buf; *off = (VkDeviceSize)(addr - snap.addr);
+    return 1;
+fail_cleanup:
+    for (int i = 0; i < nrel; i++) nvn_dirty_release((const void *)(uintptr_t)rel_a[i], rel_n[i]);
+    for (int i = 0; i < nf; i++) vk_defer_free_buffer(fb[i], fm[i]);
+    return 0;
+}
 // GPU writes to pool memory (buffer copies and fills, texture → buffer copies, storage buffers of dispatches) whose submission may not have completed:
 // until it has, a CPU read of that memory (vk_ubd_read: a shadow, a handle in a uniform buffer) may see the bytes from before them or after them
 typedef struct { uint64_t lo, hi, fence; } gpuw_t;
-static gpuw_t *g_gw; static size_t g_ngw, g_cgw; uint64_t g_ubd_racy; static uint64_t g_gpuw_gen = 1;
+static gpuw_t *g_gw; static size_t g_ngw, g_cgw; uint64_t g_ubd_racy;
 int g_vk_cpu_ready = 1;   // refreshed by replay at each submission (DM_VK_CPU_READY)
 static void sub_gpu_wrote(uint64_t a, uint64_t n) {   // into the open submission's list (pools_copy_back)
     if (g_cur < 0 || !n) return;
@@ -1767,8 +2245,8 @@ void vk_gpu_wrote(uint64_t a, uint64_t n) {
         g_gw = next; g_cgw = capacity;
     }
     g_gw[g_ngw++] = (gpuw_t){a, a + n, f};
-    g_gpuw_gen++;
     sub_gpu_wrote(a, n);
+    vk_cross_invalidate(a, n);
 }
 int vk_gpu_pending(uint64_t a, uint64_t n) {
     if (!n || a > UINT64_MAX - n || !g_ngw) return 0;
@@ -1846,41 +2324,6 @@ int vk_ubd_shadow(uint64_t a, uint64_t n, VkBuffer *buf, VkDeviceSize *off) {
     c[k].a = a; c[k].n = n; c[k].gen = g_ubd_gen; c[k].b = *buf; c[k].o = *off; g_ubd_shadows++;
     return 1;
 }
-int vk_sparse_buf_snapshot(uint64_t addr, uint64_t len, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) {
-    if (!addr || !len || len > 32u * 1024u * 1024u || len > UINT64_MAX - addr || !nvn_sparse_address_pool(addr, 1)) return 0;
-    if (align < 16) align = 16;
-    uint8_t *dst = vk_scratch(len, align, buf, off);
-    if (!dst) return 0;
-    vk_ubd_read(addr, len, dst);
-    return 1;
-}
-static int zcopy_snap_on(void) {
-    static int on = -1;
-    if (on < 0) { const char *e = getenv("DM_VK_ZCOPY_SNAPSHOT"); on = e && *e ? atoi(e) != 0 : !zc_uncached(); }
-    return on;
-}
-int vk_zcopy_buf_snapshot(uint64_t addr, uint64_t len, VkDeviceSize align, const vkpool_t *p, uint64_t epoch, uint64_t ubd_gen, int dynamic_only, VkBuffer *buf, VkDeviceSize *off) {
-    if (!zcopy_snap_on() || !addr || !len || len > 65792u || len > UINT64_MAX - addr || !p || !p->zero_copy || (p->flags & 0x1)) return 0;
-    if (dynamic_only && !(p->flags & 0x2) && (p->end - p->base > (16u << 20))) return 0;
-    if (addr < p->lo || addr + len > p->hi) return 0;
-    if (vk_gpu_pending(addr, len)) return 0;
-    if (align < 16) align = 16;
-    enum { ZCS = 4096 };
-    static struct { uint64_t a, n, ep, ubd, gpuw; VkDeviceSize al; VkBuffer b; VkDeviceSize o; } zcs[ZCS];
-    static uint64_t zcs_ep, zcs_bytes;
-    if (zcs_ep != epoch) { zcs_ep = epoch; zcs_bytes = 0; }
-    unsigned k = (unsigned)(((addr >> 4) * 0x9E3779B97F4A7C15ull ^ (len >> 2)) >> 52) % ZCS;
-    if (zcs[k].a == addr && zcs[k].n == len && zcs[k].al == align && zcs[k].ep == epoch && zcs[k].ubd == ubd_gen && zcs[k].gpuw == g_gpuw_gen) {
-        *buf = zcs[k].b; *off = zcs[k].o; return 1;
-    }
-    if (zcs_bytes + len > (32u << 20)) return 0;
-    uint8_t *dst = vk_scratch(len, align, buf, off);
-    if (!dst) return 0;
-    vk_ubd_read(addr, len, dst);
-    zcs_bytes += len;
-    zcs[k] = (typeof(zcs[0])){addr, len, epoch, ubd_gen, g_gpuw_gen, align, *buf, *off};
-    return 1;
-}
 void mtl_sub_index(const uint64_t *h, int n) { (void)h; (void)n; }
 void mtl_exec_rest(const uint64_t *h, int n) { (void)h; (void)n; }
 
@@ -1888,7 +2331,7 @@ void mtl_exec_rest(const uint64_t *h, int n) { (void)h; (void)n; }
 typedef struct cpend { uint64_t fence, frame; post_op *ops; int n; int slot, rslot; int npass; pass_meta pmeta[PASSQ]; struct cpend *next; } cpend;
 static cpend *g_ch, *g_ct; static pthread_mutex_t g_cmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_ccv = PTHREAD_COND_INITIALIZER;
 uint64_t guest_ns(void);
-static uint64_t gpu_ticks(void) { uint64_t g = guest_ns(); if (!g) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); g = (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; } return g * 12 / 625; }
+static uint64_t gpu_ticks(void) { uint64_t g = guest_ns(); if (!g) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); g = (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; } return g * DM_GAME_GPU_TICK_NUM / 625; }   // profile gpu_tick_rate: 19.2 MHz (12 per 625 ns) or 614.4 MHz (384)
 // GPU time per NVN frame (the sum of its submissions' timestamp spans), for the timing line's GPU column: the frame a submission belongs to is the one being replayed
 static uint64_t g_cur_frame, g_frame_gpu[64], g_frame_gpu_of[64];
 void mtl_set_frame(uint64_t f) { __atomic_store_n(&g_cur_frame, f, __ATOMIC_RELAXED); }
@@ -1915,6 +2358,27 @@ static void pass_spike_flush(void) {
     }
     g_nsf = 0; g_sf_tot = 0;
 }
+// ---- occlusion queries at completion: read a segment's results (no wait) and give its slots back to the ring ----
+enum { OQ_RB = 64 };   // queries read and reset per call: the ring wraps, so a segment is taken in contiguous runs of its slots
+static void oq_slots_back(uint64_t q0, uint32_t nq) {
+    for (uint64_t q = q0; q < q0 + nq;) {
+        uint32_t s = (uint32_t)(q % OQ_N), k = (uint32_t)(q0 + nq - q < OQ_N - s ? q0 + nq - q : OQ_N - s); if (k > OQ_RB) k = OQ_RB;
+        vkResetQueryPool(V.dev, g_oqpool, s, k); q += k;
+    }
+    vk_oq_give(q0, nq);
+}
+static uint64_t oq_take(uint64_t q0, uint32_t nq, uint32_t *unav) {
+    uint64_t sum = 0; *unav = 0;
+    for (uint64_t q = q0; q < q0 + nq;) {
+        uint32_t s = (uint32_t)(q % OQ_N), k = (uint32_t)(q0 + nq - q < OQ_N - s ? q0 + nq - q : OQ_N - s); if (k > OQ_RB) k = OQ_RB;
+        uint64_t r[2 * OQ_RB];
+        VkResult e = vkGetQueryPoolResults(V.dev, g_oqpool, s, k, 16 * (size_t)k, r, 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        for (uint32_t i = 0; i < k; i++) { if (e != VK_SUCCESS || !r[2 * i + 1]) { sum++; (*unav)++; } else sum += r[2 * i]; }   // unavailable after its fence: one sample, visible
+        q += k;
+    }
+    oq_slots_back(q0, nq);
+    return sum;
+}
 static void *completion_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "dm-vk-complete"); crash_thread_init();
     for (;;) {
@@ -1940,19 +2404,25 @@ static void *completion_main(void *a) {
         // wrap (a driver with fewer valid timestamp bits) and slow drift; a report then never lands past the guest clock.
         static uint64_t g_ts_o; static int g_ts_set; uint64_t ts_end = now;
         if (tend) {
-            uint64_t qe = (uint64_t)((double)tend * V.props.limits.timestampPeriod * 12 / 625);   // GPU ticks → NVN ticks, the guest's 625/12 ns unit
-            if (!g_ts_set || g_ts_o + qe > now || now - (g_ts_o + qe) > 1920000ull) { g_ts_o = now - qe; g_ts_set = 1; }   // 100 ms in NVN ticks
+            uint64_t qe = (uint64_t)((double)tend * V.props.limits.timestampPeriod * DM_GAME_GPU_TICK_NUM / 625);   // GPU ticks → NVN ticks, the guest's 625/12 ns unit (625/384 with gpu_tick_rate 614.4)
+            if (!g_ts_set || g_ts_o + qe > now || now - (g_ts_o + qe) > 100000000ull * DM_GAME_GPU_TICK_NUM / 625) { g_ts_o = now - qe; g_ts_set = 1; }   // 100 ms in NVN ticks
             ts_end = g_ts_o + qe;
         }
         for (int i = 0; i < c->n; i++) {
             post_op *o = &c->ops[i];
             if (o->kind == 1) { if (o->mode == 1) *o->val += o->v; else *o->val = o->v; continue; }
+            if (o->kind == 4) { oq_slots_back(o->oq0, o->oqn); continue; }   // a samples-passed reset: its queries go back unread (the zero rides the next report)
+            if (o->kind == 3) {   // a samples-passed report: its segment added to the running count, in submission order
+                uint32_t unav; uint64_t sum = oq_take(o->oq0, o->oqn, &unav);
+                oq_seg s = {o->oq0, o->oqn, o->oql, o->mode}; uint64_t rec[2] = {vk_oq_add(&s, sum, unav), ts_end};
+                memcpy((void *)(uintptr_t)o->addr, rec, sizeof rec); continue;
+            }
             // The guest measures frame time as the difference of two reports; back-dating each to its own submission's completion compressed
             // that difference (the completion thread drains several submissions in one burst), so Unreal's automatic resolution read 17 ms of a
             // frame that took 33 ms and raised the resolution. A report without a usable query takes the submission's end on the same map.
             uint64_t ts = ts_end, tq = 0;
             if (o->q >= 0 && tend && vkGetQueryPoolResults(V.dev, g_cq, (uint32_t)o->q, 1, 8, &tq, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && tq && tq <= tend)
-                ts = g_ts_o + (uint64_t)((double)tq * V.props.limits.timestampPeriod * 12 / 625);
+                ts = g_ts_o + (uint64_t)((double)tq * V.props.limits.timestampPeriod * DM_GAME_GPU_TICK_NUM / 625);
             // render_cond: a timestamp report's counter field is 0, as on the GPU (gfx_vk_exec.c render_cond evaluates conditions on it)
             uint64_t rec[2] = {o->type == 0 || o->type == 0x10 ? (DM_GAME_RENDER_COND ? 0 : ts) : o->type == NVN_COUNTER_TYPE_SAMPLES_PASSED ? (1u << 20) : 0, ts}; memcpy((void *)(uintptr_t)o->addr, rec, sizeof rec);
         }
@@ -2048,3 +2518,4 @@ int mtl_wait(uint64_t fence, uint64_t timeout_ns) {
 }
 void mtl_finish(void) { mtl_wait(g_fence, ~0ull); }
 void mtl_drain(void) { mtl_finish(); vk_pipeline_cache_save(); }
+PFN_vkGetInstanceProcAddr vk_gipa(void) { return p_vkGetInstanceProcAddr; }   // the one loader (gfx_vk.h): the menu UI's backend resolves through it (openspec overlay-menu D2)

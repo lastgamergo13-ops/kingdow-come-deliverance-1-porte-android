@@ -5,7 +5,7 @@ description: How to cut a release of nx2android (the phone app's APK): the versi
 
 # nx2android: cutting a release
 
-The product is the phone app: a release carries **the APK and nothing else**. The release's rules are in [AGENTS.md](../../../AGENTS.md) §3 (the one truth) and the version's story in [docs/DEVELOPMENT_GUIDE.md](../../../docs/DEVELOPMENT_GUIDE.md) (Releases and version numbers). This is the procedure, and the traps that come with it.
+The product is the phone app: a release carries **the APK** (the formal artifact), **the game profiles package** and **the ARM64 AppImage** (the launcher's package, attached by its own workflow, allowed to fail without blocking the release). The release's rules are in [AGENTS.md](../../../AGENTS.md) §3 (the one truth) and the version's story in [docs/DEVELOPMENT_GUIDE.md](../../../docs/DEVELOPMENT_GUIDE.md) (Releases and version numbers). This is the procedure, and the traps that come with it.
 
 ## The version
 
@@ -30,6 +30,28 @@ The base changes only when the line picks up a new upstream base; an alpha never
 - The script takes `--since=<tag>` (with the equals sign) and it lists this repository's pull requests only.
 - **The device**: a change to a port, the host or the app needs the device (AGENTS.md §4). A release checks only the games it adds or fixes.
 
+## The two channels
+
+Every release build is dual-source: the workflow fetches the frozen `arm` branch and builds with
+`--payload-ref arm --edge-ref HEAD` (the mechanism is in `packaging/android-apk/README.md`). What that
+means for a release:
+
+- **The payload is the frozen trunk's.** The tool tree (`porter/`, `nxnative/`, `phone_tools/`) is
+  staged from `arm`, never from the tag's checkout — the base the community's AI configs are written
+  against does not move under a release.
+- **The edge config rides along.** It is generated from `arm` over the tag being released. A main
+  release's tag is the trunk's own commit: the diff is empty and the APK ships no edge config. An edge
+  release's tag is on the edge line: the APK carries `configs/edge`, and the app's build-core picker
+  offers the edge core over the trunk payload.
+- **The profiles packages.** The build cuts the frozen one from `arm` and the APK carries its
+  manifest — a main release pins it, and an edge release's APK expects it too. A dual-source (edge)
+  build also cuts the **rolling package** from the edge ref's games tree
+  (`nx2arm-profiles-rolling-*.zip`, since 1508ab4f): the superset that carries the games the edge
+  line adds (the edge config itself never carries profiles — `devtools/build_edge_config.py`).
+  Equal trees (a main release, or the edge line adds no game) skip it. The app reads an imported
+  package that is not its manifest's as "not this build's", so the notes have to say which package
+  the release means.
+
 ## The steps
 
 ```bash
@@ -50,7 +72,8 @@ gh release create v0.3.0-alpha07 --verify-tag --prerelease \
 - **Only a tag builds** (`.github/workflows/android-apk.yml`): a push of the branch builds nothing, and the build that the tag starts comes from the tag's own commit. It waits for the release to appear and attaches `nx2android-<tag>.apk` to it (a release that never appears leaves the APK in the run's artifact).
 - **A pre-release is published with `--prerelease`** so it does not become the repository's "Latest" release; the app's update check reads "Latest".
 - **The release carries the APK and the game profiles package**: the app does not carry the profiles (half a gigabyte of shader tables), so the player imports the package into their own folder (the app's environment check has the button). The same build cuts it (`devtools/profiles_zip.py`) and attaches `nx2a-profiles-r<revision>-<commit>.zip` to the release; the Quark Drive folder holds it beside the APK.
-- **No desktop bundle by hand**: the desktop bundles are built by hand when they are wanted (Actions → the workflow → Run workflow).
+- **The ARM64 AppImage is the second asset**: `arm-linux-appimage.yml` builds it on the same tag (GitHub's ARM64 runner) and attaches `nx2android-<version>-linux-arm64-with-profiles.AppImage` and its manifest to the same release. It is `continue-on-error`: a failed AppImage build does not block the APK's release — check the run and re-attach by hand if it failed.
+- **No desktop bundle**: this fork builds no desktop bundle; the desktop player is the upstream project's (its Releases carry the desktop zips).
 - Every `gh` command takes `--repo zFitness/nx2androidX`: `gh` in this checkout defaults to another repository.
 
 ## The QQ group's announcement

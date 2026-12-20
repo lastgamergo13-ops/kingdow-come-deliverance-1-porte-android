@@ -24,7 +24,7 @@ class Release:
     @property
     def apk(self):
         """The APK of this release (its name carries the tag)."""
-        return next((a for a in self.assets if a.name == f'nx2android-{self.tag}.apk'), None)
+        return next((a for a in self.assets if a.name == f'nx2arm-{self.tag}.apk'), None)
 
 
 def gh(args, timeout=TIMEOUT):

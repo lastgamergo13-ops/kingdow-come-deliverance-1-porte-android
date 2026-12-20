@@ -13,11 +13,12 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'tests'))
 from porter import pipeline, profiles, product_cache
 from porter.upstream import nsp
 import dmsv
+from spv_module_fixture import module
 
-from test_shader_export_checks import module
 SPV = module('cs')
 REFL = struct.pack('<5I', 0, 0, 1, 1, 1)
 

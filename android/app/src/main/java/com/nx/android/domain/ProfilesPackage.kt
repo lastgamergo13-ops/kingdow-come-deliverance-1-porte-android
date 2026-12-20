@@ -23,7 +23,7 @@ object ProfilesPackage {
 
     /** The names of the packages a release carries (the assets page says them), empty when it carries none */
     fun packageNamesIn(html: String): List<String> =
-        Regex("""(nx2a-profiles-[A-Za-z0-9._-]+\.zip)""").findAll(html).map { it.groupValues[1] }.distinct().toList()
+        Regex("""(nx2arm-profiles-[A-Za-z0-9._-]+\.zip)""").findAll(html).map { it.groupValues[1] }.distinct().toList()
 
     /** What the online update of the package is doing */
     sealed interface Update {

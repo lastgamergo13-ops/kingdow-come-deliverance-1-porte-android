@@ -1,8 +1,12 @@
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from cc_cache import compile_cached
 
 
 @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
@@ -11,7 +15,7 @@ class VkSlotHandleTest(unittest.TestCase):
         root = pathlib.Path(__file__).resolve().parents[1]
         source = r'''
 #include <assert.h>
-#include "nxnative/dm/android/gfx_vk_slot.h"
+#include "gfx_vk_slot.h"
 int main(void) {
     uint64_t tex[256] = {0}, img[32] = {0};
     tex[31] = 11; tex[32] = 12; tex[39] = 13; tex[40] = 14; tex[255] = 15;
@@ -31,7 +35,8 @@ int main(void) {
             c = pathlib.Path(temp) / 'slot.c'
             out = pathlib.Path(temp) / 'slot'
             c.write_text(source)
-            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(root), str(c), '-o', str(out)], check=True)
+            build = compile_cached('cc', ['-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(root / 'nxnative/dm/android')], c, out)
+            assert build.returncode == 0, build.stderr
             subprocess.run([str(out)], check=True)
 
 

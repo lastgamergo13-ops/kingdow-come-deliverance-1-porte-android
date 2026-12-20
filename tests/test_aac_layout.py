@@ -1,5 +1,6 @@
 """Compile the real converter setup and PCM writer; check the optional reorder."""
 import os
+import sys
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,6 +9,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPAT = ROOT / 'nxnative/dm/android/compat'
+sys.path.insert(0, str(ROOT / 'tests'))
+from cc_cache import compile_cached
 
 
 @unittest.skipUnless(shutil.which('cc'), 'host C compiler required')
@@ -33,8 +36,8 @@ int main(void) {
 '''
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'asc.c'; exe = Path(folder) / 'asc'; path.write_text(code)
-            result = subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(COMPAT),
-                                     str(path), '-o', str(exe)], capture_output=True, text=True)
+            result = compile_cached('cc', ['-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(COMPAT)],
+                                     path, exe)
             self.assertEqual(result.returncode, 0, result.stderr)
             result = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -92,9 +95,9 @@ int main(int argc,char **argv) {
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'aac.c'; exe = Path(folder) / 'aac'
             path.write_text(code)
-            result = subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
-                                     '-Wno-unused-function', '-I', str(COMPAT), '-I', str(COMPAT / 'include'),
-                                     str(path), '-o', str(exe)], capture_output=True, text=True)
+            result = compile_cached('cc', ['-std=c11', '-Wall', '-Wextra', '-Werror',
+                                     '-Wno-unused-function', '-I', str(COMPAT), '-I', str(COMPAT / 'include')],
+                                     path, exe)
             self.assertEqual(result.returncode, 0, result.stderr)
             for value in (None, '', '0', '1', 'invalid'):
                 with self.subTest(env=value):

@@ -25,10 +25,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -49,16 +52,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.nx.android.R
 import com.nx.android.agent.ui.AgentEntry
 import com.nx.android.appstate.LibraryState
 import com.nx.android.appstate.PortState
+import com.nx.android.data.Configs
 import com.nx.android.domain.ALIAS_AUTO
 import com.nx.android.domain.GameFile
 import com.nx.android.domain.GameIdentity
 import com.nx.android.domain.GameInfo
 import com.nx.android.domain.GameProfileStatus
 import com.nx.android.domain.GAME_FILE_EXTENSIONS
+import com.nx.android.domain.GameRead
 import com.nx.android.domain.GameStatus
 import com.nx.android.domain.LibraryLogic
 import com.nx.android.domain.Ported
@@ -95,6 +104,7 @@ private fun sourceMatchesTarget(target: File, candidate: File): Boolean {
 fun BuildsRoute(viewModel: BuildsViewModel, keys: String, envReady: Boolean,
                 actions: AppActions, onRequest: (PickerRequest) -> Unit, onLog: (String) -> Unit,
                 onOpenProfiles: () -> Unit, onOpenGameList: () -> Unit, onOpenAgent: () -> Unit = {},
+                onOpenSettings: () -> Unit = {}, onManageBuildCores: () -> Unit = {},
                 agentVisible: Boolean = true) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val locale = LocalAppLocale.current
@@ -113,7 +123,8 @@ fun BuildsRoute(viewModel: BuildsViewModel, keys: String, envReady: Boolean,
     }
     BuildsScreen(viewModel.library, viewModel, uiState, keys, envReady, actions, onRequest, onLog,
         onImportProfiles = onOpenProfiles, onOpenGameList = onOpenGameList,
-        onOpenAgent = onOpenAgent, agentVisible = agentVisible)
+        onOpenAgent = onOpenAgent, onOpenSettings = onOpenSettings,
+        onManageBuildCores = onManageBuildCores, agentVisible = agentVisible)
 }
 
 @Composable
@@ -121,7 +132,8 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, uiState:
                          keys: String, envReady: Boolean, actions: AppActions,
                          onRequest: (PickerRequest) -> Unit, onLog: (String) -> Unit,
                          onImportProfiles: () -> Unit, onOpenGameList: () -> Unit,
-                         onOpenAgent: () -> Unit, agentVisible: Boolean = true) {
+                         onOpenAgent: () -> Unit, onOpenSettings: () -> Unit = {},
+                         onManageBuildCores: () -> Unit = {}, agentVisible: Boolean = true) {
     val locale = LocalAppLocale.current
     val running = uiState.running
     val target = uiState.target?.let(::File) ?: uiState.gameFile.takeIf { running }?.let { File(it) }
@@ -129,8 +141,11 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, uiState:
     val current = uiState.history.firstOrNull { it.id == viewModel.port.buildId }
 
     Box(Modifier.fillMaxSize()) {
+    val pageScroll = rememberPageScroll()
+    // 换了目标游戏就滚回顶部：构建包卡在最上面，别让玩家自己找
+    LaunchedEffect(target?.absolutePath) { pageScroll.scrollTo(0) }
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberPageScroll()).padding(horizontal = 12.dp),
+        Modifier.fillMaxWidth().verticalScroll(pageScroll).padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         when {
@@ -140,7 +155,8 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, uiState:
                 onBack = { viewModel.closeBuild() },
             )
             target != null && viewModel.preparing && !running ->
-                TargetCard(lib, uiState, viewModel, keys, envReady, target, actions, onRequest)
+                TargetCard(lib, uiState, viewModel, keys, envReady, target, actions, onRequest, onOpenSettings,
+                    onManageBuildCores)
             current != null -> TaskDetail(
                 lib, current, viewModel, actions, onLog,
                 active = running,
@@ -174,6 +190,22 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, uiState:
                             }
                         }
                     }
+                    // prod.keys：无 [标题ID] 标签的文件靠它识别，移植的解包也靠它（弱提示，不拦着选文件）
+                    if (keys.isBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(stringResource(R.string.builds_keys_missing), style = MaterialTheme.typography.bodySmall,
+                                color = NxPalette.Building)
+                            TextButton(
+                                onClick = onOpenSettings,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.heightIn(min = 30.dp),
+                            ) {
+                                Text(stringResource(R.string.builds_keys_setup),
+                                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                     // The main action and the secondary one: picking the file is what this page is for, the list is there to be read
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CapsuleButton(stringResource(R.string.builds_choose_game_file), onClick = {
@@ -187,6 +219,12 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, uiState:
             }
         }
         Spacer(Modifier.height(12.dp))
+    }
+    // 助手的入口：贴在页面的右下角，不拖。它在滚动列外面，滚到哪儿都在那儿
+    Box(Modifier.align(Alignment.BottomEnd).padding(24.dp)) {
+        if (agentVisible) {
+            AgentEntry(onClick = onOpenAgent)
+        }
     }
     }
 }
@@ -225,7 +263,6 @@ private fun TaskDetail(lib: LibraryState, record: PortState.Record, viewModel: B
                 stringResource(R.string.builds_experimental).takeIf { config.experimental },
                 if (config.aliasHeadroom >= 0) stringResource(R.string.builds_alias_short, config.aliasHeadroom) else null,
                 config.sharedFont.takeIf { it.isNotBlank() }?.let { stringResource(R.string.builds_shared_font_short, File(it).name) },
-                stringResource(R.string.builds_mt_replay).takeIf { config.mtReplay },
             ).ifEmpty { listOf(stringResource(R.string.builds_default_options)) }
             Hint(stringResource(R.string.builds_used_options, options.joinToString(" · ")))
         }
@@ -276,16 +313,24 @@ private fun CancelConfirmDialog(onCancel: () -> Unit, onDismiss: () -> Unit) {
 
 @Composable
 private fun TargetCard(lib: LibraryState, port: BuildsUiState, viewModel: BuildsViewModel, keys: String, envReady: Boolean,
-                       f: File, actions: AppActions, onRequest: (PickerRequest) -> Unit) {
+                       f: File, actions: AppActions, onRequest: (PickerRequest) -> Unit,
+                       onOpenSettings: () -> Unit = {}, onManageBuildCores: () -> Unit = {}) {
     val locale = LocalAppLocale.current
+    val context = LocalContext.current
     val status = lib.statusOf(f)
     var cfg by remember(f.absolutePath, viewModel.preparedConfig) {
         mutableStateOf(viewModel.preparedConfig ?: lib.configOf(f))
     }
+    // 切换构建包后重跑轻量 inspect：所选配置自带 profile/<tid>/ 时生效树里就有了这局的档案，
+    // 「尚未适配」的判定要按新树重算（首轮与同一核心由 VM 的门去重，不循环）
+    LaunchedEffect(cfg.buildCore) { viewModel.reinspectForConfig(f, cfg.buildCore) }
+    // 配置默认展开：选中游戏后玩家一眼看到当前选项
+    var configOpen by remember(f.absolutePath) { mutableStateOf(true) }
     val storageOk = actions.storageOk()
     val canStart = f.isFile && f.canRead() && envReady && storageOk && !port.running && keys.isNotBlank() && status != GameStatus.PORTING
     val info = viewModel.gameInfo.info
 
+    // 几张卡，一件事一张：目标（是哪个游戏、文件在哪）· 构建包（用哪份代码构建）· 识别到的文件 · 构建选项
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Section(stringResource(R.string.builds_target)) {
             // 身份块：状态徽章、游戏名、title ID、库的状态
@@ -314,35 +359,135 @@ private fun TargetCard(lib: LibraryState, port: BuildsUiState, viewModel: Builds
             if (viewModel.preparedConfigWasMissing) Hint(stringResource(R.string.builds_config_missing_saved))
         }
 
+        // 构建包是一级选择（默认内置 main）：选中的配置被删了（选择器里有、列表里没有，edge 也算）就回落 main
+        if (cfg.buildCore.isNotEmpty() &&
+            !Configs.coreKnown(cfg.buildCore, viewModel.buildCores, viewModel.buildCoreEdge)) {
+            cfg = cfg.copy(buildCore = ""); lib.setConfig(f, cfg)
+        }
+        BuildCoreCard(
+            cores = viewModel.buildCores,
+            edge = viewModel.buildCoreEdge,
+            drifted = viewModel.coreDrift,
+            current = cfg.buildCore,
+            drift = cfg.buildCore in viewModel.coreDrift,
+            importing = viewModel.importingCore,
+            onSelect = { cfg = cfg.copy(buildCore = it); lib.setConfig(f, cfg) },
+            onImport = { uri ->
+                viewModel.importBuildCore(context, uri) { result ->
+                    result
+                        .onSuccess { imported ->
+                            val word = if (imported.result == "parked") {
+                                // 为这局导入的，导完直接用上
+                                if (imported.game.equals(viewModel.gameInfo.info?.titleId, ignoreCase = true)) {
+                                    cfg = cfg.copy(buildCore = imported.config); lib.setConfig(f, cfg)
+                                }
+                                context.getString(R.string.build_core_imported, imported.title)
+                            } else context.getString(R.string.build_core_import_same)
+                            Toast.makeText(context, word, Toast.LENGTH_SHORT).show()
+                        }
+                        .onFailure {
+                            val reason = if (it is IllegalArgumentException) {
+                                context.getString(R.string.build_core_import_not_package)
+                            } else it.message.orEmpty()
+                            Toast.makeText(context,
+                                context.getString(R.string.build_core_import_failed, reason),
+                                Toast.LENGTH_SHORT).show()
+                        }
+                }
+            },
+            onManage = onManageBuildCores,
+        )
+
         // 识别到的文件：移植器认出了什么、从哪认出的、这一轮打哪个版本，以及文件该怎么放
-        if (info != null || viewModel.gameInfo.reading) {
+        val readError = viewModel.gameInfo.error
+        if (info != null || viewModel.gameInfo.reading || readError != null) {
             Section(stringResource(R.string.builds_files_title)) {
-                if (info == null) {
-                    Hint(stringResource(R.string.builds_files_reading))
-                } else {
-                    if (info.base.isNotEmpty()) {
-                        FileLine(stringResource(R.string.builds_files_base), info.base,
-                            onClick = { actions.onToast(info.base) })
-                    }
-                    FileList(stringResource(R.string.builds_files_update), info.updates, actions)
-                    FileList(stringResource(R.string.builds_files_dlc), info.dlc, actions)
-                    if (info.packVersion.isNotEmpty()) {
-                        Text(stringResource(R.string.builds_info_pack, info.packVersion),
+                when {
+                    viewModel.gameInfo.reading -> Hint(stringResource(R.string.builds_files_reading))
+                    // 读取失败：原因就地给出（porter 的原文，不翻译），不弹窗、不拦着构建
+                    readError != null -> {
+                        Text(stringResource(R.string.builds_inspect_failed),
                             style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface, fontSize = 11.sp)
+                            color = NxPalette.Danger, fontSize = 11.sp)
+                        Text(
+                            when {
+                                readError.message.isNotEmpty() -> readError.message
+                                readError.kind == GameRead.Kind.ENV_NOT_READY -> stringResource(R.string.builds_inspect_env_not_ready)
+                                readError.kind == GameRead.Kind.TIMEOUT -> stringResource(R.string.builds_inspect_timeout)
+                                else -> stringResource(R.string.builds_inspect_no_answer)
+                            },
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp,
+                        )
+                        // 这类失败配上（或修好）prod.keys 就能读：给指引与设置入口
+                        if (readError.mentionsKeys) {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(stringResource(R.string.builds_keys_for_error), style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 11.sp, color = NxPalette.Building)
+                                TextButton(
+                                    onClick = onOpenSettings,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.heightIn(min = 30.dp),
+                                ) {
+                                    Text(stringResource(R.string.builds_keys_setup),
+                                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     }
-                    Hint(stringResource(R.string.builds_files_hint), size = 11.sp)
-                    // 档案包：这一版有、玩家那一份没有（提示去导入，不拦着构建）
-                    if (viewModel.packStale) Text(
-                        stringResource(R.string.builds_profiles_pack_stale),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontSize = 11.sp, color = NxPalette.Building,
-                    )
+                    info != null -> {
+                        if (info.base.isNotEmpty()) {
+                            FileLine(stringResource(R.string.builds_files_base), info.base,
+                                onClick = { actions.onToast(info.base) })
+                        }
+                        FileList(stringResource(R.string.builds_files_update), info.updates, actions)
+                        FileList(stringResource(R.string.builds_files_dlc), info.dlc, actions)
+                        if (info.packVersion.isNotEmpty()) {
+                            Text(stringResource(R.string.builds_info_pack, info.packVersion),
+                                style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface, fontSize = 11.sp)
+                        }
+                        Hint(stringResource(R.string.builds_files_hint), size = 11.sp)
+                        // 档案包：这一版有、玩家那一份没有（提示去导入，不拦着构建）
+                        if (viewModel.packStale) Text(
+                            stringResource(R.string.builds_profiles_pack_stale),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp, color = NxPalette.Building,
+                        )
+                    }
                 }
             }
         }
 
-        GlassPanel(modifier = Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+        // 构建选项：选项（可收起）与开始按钮
+        OptionsCard(open = configOpen, onToggle = { configOpen = !configOpen }) {
+            if (configOpen) {
+                ConfigRow(stringResource(R.string.builds_touch_game), cfg.touch) { cfg = cfg.copy(touch = it); lib.setConfig(f, cfg) }
+                ConfigRow(stringResource(R.string.builds_60fps), cfg.fps60) { cfg = cfg.copy(fps60 = it); lib.setConfig(f, cfg) }
+                ConfigRow(stringResource(R.string.builds_experimental), cfg.experimental) { cfg = cfg.copy(experimental = it); lib.setConfig(f, cfg) }
+                AliasRow(cfg.aliasHeadroom) { cfg = cfg.copy(aliasHeadroom = it); lib.setConfig(f, cfg) }
+                Hint(stringResource(R.string.builds_alias_hint), size = 11.sp)
+                // 玩家自己的覆盖：系统字体、固件 dump、多线程回放
+                PathOptionRow(
+                    label = stringResource(R.string.builds_shared_font),
+                    value = cfg.sharedFont,
+                    empty = stringResource(R.string.builds_shared_font_default),
+                    onPick = {
+                        onRequest(PickerRequest(PickerMode.FILE, setOf("ttf"), null,
+                            locale.str(R.string.builds_shared_font_pick), onPicked = { file ->
+                                cfg = cfg.copy(sharedFont = file.absolutePath); lib.setConfig(f, cfg)
+                            }))
+                    },
+                    onClear = { cfg = cfg.copy(sharedFont = ""); lib.setConfig(f, cfg) },
+                )
+                Hint(stringResource(R.string.builds_shared_font_hint), size = 11.sp)
+                // 固件是整机级的一份，设置页管：这里只管这一轮游戏的事
+                // 内存紧张的机器：着色器翻译少开几个进程，慢一些，但不被系统杀
+                ConfigRow(stringResource(R.string.builds_low_mem), cfg.lowMem) { cfg = cfg.copy(lowMem = it); lib.setConfig(f, cfg) }
+                Hint(stringResource(R.string.builds_low_mem_hint), size = 11.sp)
+            }
+
             if (!canStart) {
                 Text(
                     when {
@@ -441,6 +586,7 @@ private fun TargetIdentity(f: File, info: GameInfo?, status: GameStatus, ported:
     val titleId = info?.titleId?.takeIf { it.isNotEmpty() } ?: GameIdentity.titleIdIn(f.name)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (info != null) ProfileChip(info.status)
             Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
@@ -689,5 +835,111 @@ private fun History(port: BuildsUiState, viewModel: BuildsViewModel) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         }
         Hint(stringResource(R.string.builds_history_retention))
+    }
+}
+
+/**
+ * 构建包卡（构建页最顶部）：用哪份代码构建这局——内置 main、全局 edge 或这局的某份配置。
+ * 选择行点开三组弹框（与重建运行库同一个 CoreChoiceDialog），导入配置档案包在这张卡上；
+ * 管理（删除）在 设置 → 构建包，浏览与下载在社区页。
+ */
+@Composable
+private fun BuildCoreCard(
+    cores: List<Configs.Entry>,
+    edge: Configs.Entry?,
+    drifted: Set<String>,
+    current: String,
+    drift: Boolean,
+    importing: Boolean,
+    onSelect: (String) -> Unit,
+    onImport: (Uri) -> Unit,
+    onManage: () -> Unit,
+) {
+    var chooserOpen by remember { mutableStateOf(false) }
+    val mainLabel = stringResource(R.string.build_core_main)
+    val selected = cores.firstOrNull { it.name == current }
+    val pickConfig = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onImport(uri)
+    }
+    GlassPanel(modifier = Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+        Text(stringResource(R.string.builds_core_label),
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // 选择行占满卡片可用宽：当前选中项的标题与描述副行都读得完，点开三组弹框
+            OutlinedButton(
+                onClick = { chooserOpen = true },
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.weight(1f),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        selected?.title ?: edge?.takeIf { it.name == current }?.title ?: mainLabel,
+                        fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    // 描述为空时退到文件夹名（时间戳标签也认得出是哪份）；main 没有副行；
+                    // edge 用静态文案（旧 seed 的 manifest 里还是上一版描述）
+                    val edgeDesc = stringResource(R.string.build_core_edge_desc)
+                    val sub = if (current == "edge") edgeDesc else
+                        (selected ?: edge?.takeIf { it.name == current })
+                            ?.let { it.description.ifEmpty { it.name } }
+                    if (!sub.isNullOrEmpty()) {
+                        Text(
+                            sub,
+                            fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(18.dp))
+            }
+            TextButton(
+                enabled = !importing,
+                onClick = { pickConfig.launch(arrayOf("application/zip", "application/octet-stream")) },
+            ) {
+                if (importing) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(stringResource(R.string.build_core_import), fontSize = 12.sp)
+                }
+            }
+        }
+        // 三组选择弹框：main / 全局 edge / 本游戏配置（与重建运行库同一个）
+        if (chooserOpen) {
+            CoreChoiceDialog(
+                configs = cores,
+                edge = edge,
+                drifted = drifted,
+                initial = current,
+                onConfirm = { chooserOpen = false; onSelect(it) },
+                onDismiss = { chooserOpen = false },
+            )
+        }
+        // 什么时候需要这张卡：内置构建包不行时，去网上找别人修复好的
+        Spacer(Modifier.height(4.dp))
+        Text(
+            stringResource(R.string.build_core_card_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 11.sp,
+        )
+        if (drift) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                stringResource(R.string.build_core_drift),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error, fontSize = 11.sp,
+            )
+        }
+        // 删除不在这张卡上：去 设置 → 构建包（删除永不触发重建，那里写明白了）
+        Text(
+            stringResource(R.string.build_core_manage),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 11.sp,
+            modifier = Modifier
+                .clickable { onManage() }
+                .padding(vertical = 4.dp),
+        )
     }
 }

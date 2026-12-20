@@ -84,7 +84,7 @@ class GameLogTest {
         val pack = packWithLog("[dm] the last run\n")
         File(pack, "log.prev.txt").writeText("[dm] the run before it\n")
         val dest = tmp()
-        val zip = GameLog.bundle("phone: Xiaomi 23117RK66C\n", "Hades", GameLog.facts("Hades", "0100000000010000", "1.0.0", "playable", 3), pack, dest)
+        val zip = GameLog.bundle("phone: Xiaomi 23117RK66C\n", "Hades", GameLog.facts("Hades", "0100000000010000", "1.0.0", "playable"), pack, dest)
         assertNotNull(zip)
         assertEquals(File(dest, "Hades-log.zip"), zip)
         val in_ = entries(zip!!)
@@ -140,7 +140,7 @@ class GameLogTest {
 
     @Test
     fun theGamesFactsSayWhoItIs() {
-        val facts = GameLog.facts("歧路旅人0", "01001300232F4000", "1.0.5", "playable", 3)
+        val facts = GameLog.facts("歧路旅人0", "01001300232F4000", "1.0.5", "playable")
         assertTrue(facts.contains("game: 歧路旅人0"))
         assertTrue(facts.contains("title id: 01001300232F4000"))
         assertTrue(facts.contains("version: 1.0.5"))

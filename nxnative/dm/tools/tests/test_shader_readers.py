@@ -83,5 +83,26 @@ class ShaderReaders(unittest.TestCase):
                     self.assertIn(f'vk_{key}(', Path(msls[0]).read_text())
 
 
+    def test_needle_hnshv002(self):
+        payloads = []
+        for shader_type in (1, 5):
+            control = bytearray(0x880)
+            control[:4] = ss.CTL_MAGIC
+            struct.pack_into('<I', control, 0x20, len(control))
+            code = bytearray(0x40)
+            code[:4] = ss.GFX_MAGIC
+            struct.pack_into('<I', code, 0x30, shader_type << 10)
+            struct.pack_into('<I', control, 0x704, len(code))
+            desc = bytearray(0x90)
+            struct.pack_into('<4I', desc, 0x30, 0x90, 0x90 + len(control), len(code), len(control))
+            payloads.append(bytes(desc) + bytes(control) + bytes(code))
+        body = b''.join(payloads)
+        blob = b'HNSHV002' + struct.pack('>I', 12 + len(body)) + body
+        found = []
+        ss.scan_blob(blob, 'shaders.bin', found)
+        shaders = ss.uniq_keys(found)
+        self.assertEqual({row[1] for row in shaders.values()}, {'vs', 'ps'})
+        self.assertTrue(all('#NEEDLE@' in row[0] for row in shaders.values()))
+
 if __name__ == '__main__':
     unittest.main()

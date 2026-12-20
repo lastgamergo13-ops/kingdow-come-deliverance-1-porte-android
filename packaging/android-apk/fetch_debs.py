@@ -83,7 +83,10 @@ def extract_deb(data, dest):
                 m.name = n
                 # the filter keyword only exists from the release that carries tar_filter (3.12, backported);
                 # a system python (macOS ships 3.9) rejects it even when the value is None
-                t.extract(m, dest, **({'filter': 'tar'} if hasattr(tarfile, 'tar_filter') else {}))
+                try:
+                    t.extract(m, dest, **({'filter': 'tar'} if hasattr(tarfile, 'tar_filter') else {}))
+                except getattr(tarfile, 'OutsideDestinationError', ()):
+                    pass   # an absolute link (sitecustomize.py -> /etc/...) names the host machine's files: the pack never wants it
         return
     raise RuntimeError('no data.tar in the .deb')
 
@@ -95,6 +98,7 @@ def main():
     ap.add_argument('--mirror', default=MIRROR)
     ap.add_argument('--cache', default='')
     ap.add_argument('--refresh-index', action='store_true', help='download the index again (it is kept in --cache)')
+    ap.add_argument('--no-deps', action='store_true', help='take the named packages only, not their Depends (for a package whose closure is mostly dev stacks the build never opens)')
     ap.add_argument('--list', action='store_true')
     ap.add_argument('packages', nargs='*')
     a = ap.parse_args()
@@ -116,7 +120,12 @@ def main():
             if any(n.startswith(p) for p in (a.packages or [''])): print(f'   {n}')
         return 0
     if not a.packages: return 0
-    names, missing = resolve(index, a.packages)
+    if a.no_deps:
+        names = sorted(set(a.packages))
+        missing = [n for n in names if n not in index]
+        names = [n for n in names if n in index]
+    else:
+        names, missing = resolve(index, a.packages)
     if missing: print(f'   not in the index (skipped): {", ".join(sorted(missing))}')
     out.mkdir(parents=True, exist_ok=True)
     for i, name in enumerate(names, 1):

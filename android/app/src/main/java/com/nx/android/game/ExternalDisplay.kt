@@ -20,8 +20,9 @@ import androidx.core.view.WindowCompat
  * 它的 surface 交给宿主——游戏画到那块屏上，手机（平板）自己变成手柄。
  *
  * 移植自上游引擎的 org.nx2a.ExternalDisplay（nxnative/dm/android/java/org/nx2a/ExternalDisplay.java）：
- * 只用公开的 Android API（DisplayManager 的监听、Presentation、SurfaceView）。上游那一套自己画的
- * 虚拟手柄与菜单栅格不搬：App 本来就有自己的手柄与抽屉。
+ * 只用公开的 Android API（DisplayManager 的监听、Presentation、SurfaceView）。上游自己画的虚拟手柄
+ * 与菜单栅格不搬：收敛后手柄是宿主核心画的——画面走了，手机窗口只剩核心画的手柄（gfx_vk_present.c
+ * 的 dm_external_active 分支）。
  *
  * 所有回调都在主线程上。
  */
@@ -42,10 +43,6 @@ class ExternalDisplay(private val activity: Activity, private val listener: List
     private var displayId = Display.INVALID_DISPLAY
     private var active = false
     private var surfaceLive = false
-
-    /** 现在有没有可用的外接屏（插上了吗）：没有就别开 */
-    fun available(): Boolean =
-        displays?.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)?.isNotEmpty() == true
 
     /** 开始找外接屏：找到了就把它的画面交给宿主 */
     fun start() {

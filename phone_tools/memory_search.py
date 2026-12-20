@@ -379,8 +379,10 @@ def read_issues(path: Path) -> list[dict]:
     return out
 
 
-# The problem entry of a case file: "### 2026-11-23 the crash (status: fixed)".
-ENTRY = re.compile(r'^###\s+(?P<title>.+?)\s*\((?P<status>status:[^)]*)\)\s*$')
+# The problem entry of a case file: "### 2026-11-23 the crash (status: fixed)". The stage of the
+# port's life may follow it in brackets ("### ... (status: fixed) [stage 2]") - it is still an
+# entry, and it still carries its fields.
+ENTRY = re.compile(r'^###\s+(?P<title>.+?)\s*\((?P<status>status:[^)]*)\)\s*(?:\[[^\]]*\])?\s*$')
 # The fields of an entry.
 FIELDS = {
     "symptom": ("Symptom:",),
@@ -994,9 +996,19 @@ def source_files(public_dir: Path | None, issues: list[Path],
         out += sorted(public_dir.glob("*.md"))
     out += [p for p in issues if p.is_file()]
     if player_dir and player_dir.is_dir():
-        out += sorted(player_dir.rglob("spec.md"))
+        out += case_spec_files(player_dir)
         out += sorted(player_dir.rglob("local-cases.md"))
         out += sorted(player_dir.rglob("MEMORY.md"))
+    return out
+
+
+def case_spec_files(player_dir: Path) -> list[Path]:
+    """The case documents: the working copies under gamespec/ and the settled copies the
+    configs carry (record syncs them into the config folders, which live beside NX2A_HOME)."""
+    out = sorted(player_dir.rglob("spec.md"))
+    configs = player_dir.parent / "configs"
+    if configs.is_dir():
+        out += sorted(configs.rglob("spec.md"))
     return out
 
 
@@ -1013,7 +1025,7 @@ def collect_documents(public_dir: Path | None, issues: list[Path],
     for path in issues:
         out += read_issues(path)
     if player_dir and player_dir.is_dir():
-        for path in sorted(player_dir.rglob("spec.md")):
+        for path in case_spec_files(player_dir):
             out += read_case_file(path)
         for path in sorted(player_dir.rglob("local-cases.md")):
             out += read_sections(path, ref="local-cases", corpus="case")

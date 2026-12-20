@@ -9,6 +9,7 @@ from porter.toolchain import find_ndk
 import sys; sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_cc   # noqa: E402
 import csrc  # noqa: E402
+from cc_cache import compile_cached  # noqa: E402
 
 
 class CachedPools(unittest.TestCase):
@@ -69,7 +70,8 @@ int main(void) {
         with tempfile.TemporaryDirectory(prefix='nx2a-flush-ranges-') as tmp:
             c, exe = Path(tmp)/'check.c', Path(tmp)/'check'
             c.write_text(harness)
-            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-idirafter', str(headers), str(c), '-o', str(exe)], check=True)
+            build = compile_cached('cc', ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-idirafter', str(headers)], c, exe)
+            assert build.returncode == 0, build.stderr
             subprocess.run([str(exe)], check=True, timeout=15)
 
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
@@ -236,8 +238,9 @@ int main(int argc, char **argv) {
         with tempfile.TemporaryDirectory(prefix='nx2a-cached-pool-') as tmp:
             c, exe = Path(tmp)/'check.c', Path(tmp)/'check'
             c.write_text(harness)
-            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers',
-                            '-idirafter', str(headers), str(c), '-o', str(exe)], check=True)
+            build = compile_cached('cc', ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers',
+                            '-idirafter', str(headers)], c, exe)
+            assert build.returncode == 0, build.stderr
             subprocess.run([str(exe)], check=True, timeout=15)
             result = subprocess.run([str(exe), 'device-lost'], capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 90, result.stderr)

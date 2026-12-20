@@ -7,6 +7,7 @@
 #include <signal.h>
 #include <sys/wait.h>
 uint64_t now_ns(void) { return 0; }
+double dm_log_elapsed(void) { return 0.0; }   // dm.h LOG (main.c): the tests have no host clock
 void dm_audio_suspend(int on) { (void)on; }   // stubs for the bg item of DM_OE_SCRIPT (hle_audio.c / hle_os.c / hle_nvn.c)
 void guest_clock_freeze_for(int reason, int on) { (void)reason; (void)on; }
 void dm_gfx_suspend(int on) { (void)on; }
@@ -105,6 +106,7 @@ int main(void) {
     reset(); g_ntf_opmode = g_ntf_perfmode = 1;
     h_oe_GetMsgEv();
     CHECK(ev_bound && !ev_sig, "notification event: bound on first use, not signalled while the queue is empty");
+    CHECK(h_oe_NotifySysEvent() == h_oe_GetMsgEv(), "notification event: nn::notification::GetNotificationSystemEvent (the IApplicationFunctions route) returns the same event as oe::GetNotificationMessageEvent");
     dm_focus_set(2);
     CHECK(ev_sig, "notification event: signalled when a notification is queued");
     CHECK(pop_is(15) && !ev_sig, "notification event: cleared when the last notification is popped");

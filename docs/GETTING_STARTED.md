@@ -37,7 +37,7 @@ python3 -m porter doctor
   and recordings land there too, and the folder is deleted when the work is done (check each dump file's link
   count first: one link means it is the only copy).
 - **The test device** is named in `devtools/device.json` (not committed):
-  `{"serial": "<adb serial>", "package": "com.nx.android"}`. `NX2A_DEVICE` / `NX2A_PACKAGE` override it; wireless
+  `{"serial": "<adb serial>", "package": "com.nx.arm"}`. `NX2A_DEVICE` / `NX2A_PACKAGE` override it; wireless
   adb works. The devtools scripts read it, so no script needs the serial on its command line.
 - Printing non-ASCII output: `PYTHONUTF8=1` (the porter sets it for its own tools).
 
@@ -116,8 +116,7 @@ A release carries **only the APK** — no zip. The pre-release flag keeps it off
 players on the released version are not pushed onto an alpha; the app's update check reads "Latest". Every
 `gh` command needs `--repo zFitness/nx2androidX`, and the `release_guard` hook (`.claude/hooks/`,
 `.claude/settings.json`) refuses release commands that break these rules. A release re-tests only the games it
-adds or fixes, not the older ones. The desktop bundles are not released: their workflows
-(`release-windows.yml`, `release-macos.yml`) run by hand and leave the zip as the run's artifact.
+adds or fixes, not the older ones. The desktop player is the upstream project's: this fork builds no desktop bundle.
 
 ## Where to read next
 

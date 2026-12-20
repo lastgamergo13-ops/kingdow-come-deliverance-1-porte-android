@@ -214,4 +214,35 @@ class PiHistoryMapperTest {
         assertEquals("run echo MARKER_TEST", card.subagent!!.prompt)
         assertEquals("Run marker echo", card.argsSummary)
     }
+
+    @Test
+    fun `a compaction summary becomes a message of its own`() {
+        // 压缩之后的历史：摘要在被裁掉的位置（通常是最前面），后面接着留下的轮次
+        val summary = JSONObject().apply {
+            put("role", "compactionSummary")
+            put("summary", "Earlier work: ported the game, fixed the renderer.")
+            put("tokensBefore", 111616)
+        }
+        val out = PiHistoryMapper.map(
+            listOf(system(), summary, user("player says:接着修"), assistant(text("好"), output = 5L)),
+        )
+        assertEquals(3, out.size)
+        assertEquals(AgentRole.ASSISTANT, out[0].role)
+        assertEquals("Earlier work: ported the game, fixed the renderer.", out[0].text)
+        assertTrue(out[0].compaction)   // 压缩标记：UI 靠它给这条摘要挂上「已压缩」的标签
+        assertEquals(AgentRole.USER, out[1].role)
+        assertEquals("接着修", out[1].text)
+        assertEquals("好", out[2].text)
+        assertFalse(out[2].compaction)
+    }
+
+    @Test
+    fun `a compaction summary without text is skipped`() {
+        val summary = JSONObject().apply {
+            put("role", "compactionSummary")
+            put("summary", "")
+        }
+        val out = PiHistoryMapper.map(listOf(summary, user("player says:在吗"), assistant(text("在"))))
+        assertEquals(2, out.size)
+    }
 }

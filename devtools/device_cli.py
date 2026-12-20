@@ -46,6 +46,7 @@ ENV = {
     'NX2A_HOME': f'{F}/nx2a',
     'NX2A_NDK': f'{T}/toolchain/ndk',
     'NX2A_REPO': T,
+    'NX2A_CONFIGS': f'{F}/configs',
     'NX2A_TOOLCHAIN': f'{T}/toolchain',
     'DOTNET_ROOT': f'{T}/toolchain/dotnet',
     'NX2A_NX_EXTRACT': f'{T}/tools/nx_extract',
@@ -115,7 +116,7 @@ def launch(title_id):
     """Starts a game in the app: the shortcut's own intent (the app's library card and the home-screen icon use
     the same door), so a walkthrough needs no tapping."""
     r = subprocess.run(ADB + ['shell', 'am', 'start', '-a', 'com.nx.android.action.LAUNCH_GAME',
-                              '-n', f'{PKG}/.MainActivity', '--es', 'shortcut_title_id', title_id],
+                              '-n', f'{PKG}/com.nx.android.MainActivity', '--es', 'shortcut_title_id', title_id],
                        capture_output=True, text=True)
     print((r.stdout or '') + (r.stderr or ''), end='')
     return r.returncode

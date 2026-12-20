@@ -48,7 +48,7 @@ def write_v11_pak(path, members, *, method='', encrypted=False):
     """
     data, entries, names = bytearray(), bytearray(), bytearray()
     for name, raw in members.items():
-        payload = {'Zlib': zlib.compress, 'LZ4': lambda d: lz4.block.compress(d, store_size=False)}[method](raw) if method else raw
+        payload = {'Zlib': zlib.compress, 'LZ4': lambda d: lz4.block.compress(d, store_size=False), 'Oodle': lambda d: d}[method](raw) if method else raw
         start = len(data)
         head = 53 + (20 if method else 0)   # the entry header, plus the block table
         flags = (1 << 31) | (1 << 30)        # the offset and the raw size are u32
@@ -304,6 +304,27 @@ class InlinePak(unittest.TestCase):
             shader_split.ue_legacy_shaders(path, 'inline.pak', ['Engine/Material.uexp'], found)
         self.addCleanup(shader_split._PAKS.pop(path).f.close)
         self.assertEqual([where for where, *_ in found], ['/inline.pak#Engine/Material.uexp#UE4'])
+
+
+class InlineOodlePaks(unittest.TestCase):
+    """oodle_inline_paks: the version-11 inline paks whose entries need the game's own decoder (Shin Megami Tensei 5 Vengeance) are the ones listed."""
+
+    def test_only_inline_paks_with_a_game_decoder_method_are_listed(self):
+        with tempfile.TemporaryDirectory() as t:
+            romfs = Path(t)
+            members = {'Sunrise/Content/M.uexp': bytes(64), 'Engine/GlobalShaderCache-GLSL_SWITCH.bin': bytes(64)}
+            oodle = write_v11_pak(romfs / 'pakchunk0-Switch.pak', members, method='Oodle')
+            self.assertEqual(uepak.oodle_inline_paks(str(romfs)), [str(oodle)])
+            write_v11_pak(romfs / 'pakchunk1-Switch.pak', members, method='Zlib')
+            write_v11_pak(romfs / 'pakchunk2-Switch.pak', members, method='LZ4')
+            write_v11_pak(romfs / 'pakchunk3-Switch.pak', members)   # stored entries: Pak.read needs no decoder
+            self.assertEqual(uepak.oodle_inline_paks(str(romfs)), [str(oodle)])
+
+    def test_an_archive_pak_is_not_listed_even_with_oodle_entries(self):
+        with tempfile.TemporaryDirectory() as t:
+            romfs = Path(t)
+            write_v11_pak(romfs / 'shader.pak', {'Global.ushaderbytecode': bytes(64)}, method='Oodle')
+            self.assertEqual(uepak.oodle_inline_paks(str(romfs)), [])
 
 
 if __name__ == '__main__':

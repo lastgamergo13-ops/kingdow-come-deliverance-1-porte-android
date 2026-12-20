@@ -51,11 +51,17 @@ static void used(int64_t d) {
     if (after > peak && after >> 28 != peak >> 28) LOG("[mem] Unreal heap (host malloc zone) up to %.2f GB in use", after / 1073741824.0);
 }
 static size_t align_of(uint32_t a) { return a > 16 ? a : 16; }   // 0 = DEFAULT_ALIGNMENT, 16 bytes as Binned3 gives
+static bool zone_alignment_suffices(size_t alignment, size_t n) {
+#ifdef __ANDROID__
+    // Bionic can return an 8-byte aligned block for requests below 16 bytes.
+    return alignment == 16 && n >= 16;
+#else
+    (void)n;    return alignment == 16;
+#endif
+}
 static void *alloc(size_t n, uint32_t a) {
-    // Android jemalloc's tiny bin is only eight-byte aligned; Unreal requires at least 16 even for smaller requests.
-    if (n < 16) n = 16;
-    void *p = align_of(a) == 16 ? malloc_zone_malloc(g_zone, n) : malloc_zone_memalign(g_zone, align_of(a), n);
-    if (p) used((int64_t)malloc_size(p));
+    size_t alignment = align_of(a);
+    void *p = zone_alignment_suffices(alignment, n) ? malloc_zone_malloc(g_zone, n ? n : 1) : malloc_zone_memalign(g_zone, alignment, n ? n : 1);    if (p) used((int64_t)malloc_size(p));
     return p;
 }
 static void release(void *p) { if (p) { used(-(int64_t)malloc_size(p)); malloc_zone_free(g_zone, p); } }
@@ -64,8 +70,8 @@ static void *realloc_aligned(void *p, size_t n, uint32_t a) {
     if (!n) { release(p); return NULL; }
     if (n < 16) n = 16;   // a shrink must not move the allocation into the eight-byte tiny bin either
     size_t old = malloc_size(p);
-    if (align_of(a) == 16) { void *q = malloc_zone_realloc(g_zone, p, n); if (q) used((int64_t)malloc_size(q) - (int64_t)old); return q; }
-    if (!((uintptr_t)p & (align_of(a) - 1)) && old >= n) return p;
+    size_t alignment = align_of(a);
+    if (zone_alignment_suffices(alignment, n)) { void *q = malloc_zone_realloc(g_zone, p, n); if (q) used((int64_t)malloc_size(q) - (int64_t)old); return q; }    if (!((uintptr_t)p & (alignment - 1)) && old >= n) return p;
     void *q = alloc(n, a); if (!q) return NULL;
     memcpy(q, p, old < n ? old : n); release(p); return q;
 }
@@ -95,20 +101,30 @@ static void obj_made(const uint64_t *regs) {
     static int once; if (!once++) LOG("%s: Unreal's allocator (FMallocBinned3, made at run time at %#llx) runs on a host malloc zone", g_what, (unsigned long long)regs[19]);
 }
 
+// Observation gate OBS_UE_MALLOC_X0: the allocator object is in x0 (the caller's store of GMalloc right after GCreateMalloc returned; GCreateMalloc itself is a leaf and returns at once)
+static void obj_made_x0(const uint64_t *regs) {
+    *(void **)(uintptr_t)regs[0] = g_vt;
+    static int once; if (!once++) LOG("%s: Unreal's allocator (FMallocBinned3, made at run time at %#llx) runs on a host malloc zone", g_what, (unsigned long long)regs[0]);
+}
+
 // Called once the modules are loaded and relocated, before any guest code runs
 void dm_ue_malloc_install(void) {
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main"))
         for (int k = 0; k < NUE; k++) if (!strcmp(g_mod[i].build_id, k_ue[k].build)) {
             uint8_t *b = g_mod[i].base; int L = k_ue[k].layout;
             if (*(uint32_t *)(b + k_ue[k].cut) != 0xd503201f) { LOG("[RED] %s: main is rewritten without the allocator cut (its patches.py): Unreal's own FMallocBinned3 runs", k_ue[k].what); return; }
-            if (!k_ue[k].obj && !gate_obs_present(OBS_UE_MALLOC)) { LOG("[RED] %s: main is rewritten without the allocator gate (OBS of its patches.py): the allocator would have no vtable", k_ue[k].what); return; }
+            if (!k_ue[k].obj && !gate_obs_present(OBS_UE_MALLOC) && !gate_obs_present(OBS_UE_MALLOC_X0)) { LOG("[RED] %s: main is rewritten without the allocator gate (OBS of its patches.py): the allocator would have no vtable", k_ue[k].what); return; }
             memcpy(g_vt, b + k_ue[k].vtable, sizeof g_vt[0] * k_lay[L].nslot);   // the relocated vtable: the trivial slots stay the guest's
             g_vt[k_lay[L].malloc_] = (void *)m_Malloc; g_vt[k_lay[L].try_malloc] = (void *)m_TryMalloc; g_vt[k_lay[L].realloc_] = (void *)m_Realloc;
             g_vt[k_lay[L].try_realloc] = (void *)m_TryRealloc; g_vt[k_lay[L].free_] = (void *)m_Free;
             g_vt[k_lay[L].quantize] = (void *)m_QuantizeSize; g_vt[k_lay[L].get_size] = (void *)m_GetAllocationSize;
             for (int s = 0; s < 6 && k_lay[L].nothing[s]; s++) g_vt[k_lay[L].nothing[s]] = (void *)m_Nothing;
             g_zone = malloc_create_zone(0, 0); malloc_set_zone_name(g_zone, "guest Unreal heap"); g_what = k_ue[k].what;
-            if (!k_ue[k].obj) { gate_obs_set(OBS_UE_MALLOC, obj_made); continue; }
+            if (!k_ue[k].obj) {
+                if (gate_obs_present(OBS_UE_MALLOC_X0)) gate_obs_set(OBS_UE_MALLOC_X0, obj_made_x0);
+                else gate_obs_set(OBS_UE_MALLOC, obj_made);
+                continue;
+            }
             *(void **)(b + k_ue[k].obj) = g_vt;
             LOG("%s: Unreal's allocator (FMallocBinned3 at main+%#llx) runs on a host malloc zone", k_ue[k].what, (unsigned long long)k_ue[k].obj);
         }

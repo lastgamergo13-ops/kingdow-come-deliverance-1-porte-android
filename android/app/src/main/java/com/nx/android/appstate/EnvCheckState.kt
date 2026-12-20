@@ -13,7 +13,6 @@ import com.nx.android.data.PrefsStore
 import com.nx.android.data.PortRunner
 import com.nx.android.data.PhantomFix
 import com.nx.android.data.ProfilesDownloader
-import com.nx.android.data.ProfilesPack
 import com.nx.android.data.UpdateChecker
 import com.nx.android.domain.DoctorOutput
 import com.nx.android.domain.EnvCheck
@@ -173,6 +172,7 @@ class EnvCheckState @Inject constructor(
 
     /** Reads the facts again */
     fun refresh() {
+        seedEdgeConfig()
         envReady = env.ready
         keysPath = prefs.keys
         keysOk = keysPath.isNotBlank() && File(keysPath).isFile()
@@ -182,6 +182,38 @@ class EnvCheckState @Inject constructor(
         readExpectedProfiles()
         readProfiles()
         refreshPhantom()
+    }
+
+    /**
+     * The edge config the app ships, seeded into files/configs (the build core picker's global entry).
+     *
+     * The edge config is the release's own and cannot be deleted in the app, so the shipped manifest's
+     * digest decides (the rules live in Configs.seedEdge): a device copy with a different digest is
+     * replaced without asking - an app update brings a new edge; the same digest is left alone, one
+     * manifest read per refresh. A broken local manifest counts as absent and is seeded over. Nothing
+     * happens at all when the app carries no edge config (a checkout without the refs builds without it).
+     */
+    private fun seedEdgeConfig() {
+        val root = "configs/edge"
+        val files = mutableListOf<String>()
+        collectAssetFiles(root, "", files)
+        if (files.isEmpty()) return
+        runCatching {
+            com.nx.android.data.Configs.seedEdge(paths.configs, files) { rel ->
+                runCatching { app.assets.open("$root/$rel").use { it.readBytes() } }.getOrNull()
+            }
+        }
+    }
+
+    /** Every file under an assets folder, recursively, as paths relative to it (AssetSeedSource's walk) */
+    private fun collectAssetFiles(folder: String, prefix: String, into: MutableList<String>) {
+        val entries = app.assets.list(folder) ?: return
+        for (entry in entries) {
+            val path = "$folder/$entry"
+            val relative = if (prefix.isEmpty()) entry else "$prefix/$entry"
+            val children = app.assets.list(path)
+            if (children.isNullOrEmpty()) into += relative else collectAssetFiles(path, relative, into)
+        }
     }
 
     /**
@@ -199,25 +231,17 @@ class EnvCheckState @Inject constructor(
         profilesDiffer = false
         profilesPorted = 0
         val layer = File(paths.nxHome, "profiles")
-        val localDirs = layer.listFiles()?.filter {
-            it.isDirectory && File(it, "game.tsv").isFile
-        } ?: emptyList()
-        profilesPorted = localDirs.count { File(it, "android.tsv").isFile }
         val receipt = File(layer, "manifest.json")
-        val json = if (receipt.isFile) {
-            runCatching { JSONObject(receipt.readText()) }.getOrNull()
-        } else null
-        if (json != null) {
-            profilesCount = maxOf(json.optInt("count", 0), localDirs.size)
-            profilesLabel = "r${json.optInt("revision", 0)}"
-            // the digests: the player's package against this build's. A different one is not wrong, it is another one.
-            val theirs = json.optString("sha256", "")
-            profilesDiffer = profilesExpected.isNotEmpty() && theirs.isNotEmpty() && theirs != profilesExpected
-        } else if (localDirs.isNotEmpty()) {
-            profilesCount = localDirs.size
-            profilesLabel = "built-in"
-            profilesDiffer = false
-        }
+        if (!receipt.isFile) return
+        val text = runCatching { receipt.readText() }.getOrNull() ?: return
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return
+        profilesCount = json.optInt("count", 0)
+        profilesLabel = "r${json.optInt("revision", 0)}"
+        // the digests: the player's package against this build's. A different one is not wrong, it is another one.
+        val theirs = json.optString("sha256", "")
+        profilesDiffer = profilesExpected.isNotEmpty() && theirs.isNotEmpty() && theirs != profilesExpected
+        // the ported ones: the profiles that carry an android.tsv (the layer mirrors the game's own tree)
+        profilesPorted = layer.listFiles()?.count { it.isDirectory && File(it, "android.tsv").isFile } ?: 0
     }
 
     /**
@@ -359,9 +383,6 @@ class EnvCheckState @Inject constructor(
         val buf = StringBuilder()
         PortRunner(env, guestLauncher, locale::str) { line -> buf.appendLine(line) }
             .importProfiles(packageFile.absolutePath) { code ->
-                if (code == 0) {
-                    ProfilesPack.ensureBundled(app, File(paths.nxHome, "profiles"), force = true)
-                }
                 importingProfiles = false
                 readProfiles()
                 val ok = code == 0

@@ -9,7 +9,6 @@
 *.apk
 *.spv
 *.dmsv
-!nxnative/dm/games/*/prebuilt/*.dmsv
 __pycache__/
 
 # Debug symbols: they embed the build machine's local paths and nothing else
@@ -28,11 +27,18 @@ title.keys
 # Python environment (python -m venv .venv)
 /.venv/
 
-# The player bundle (python packaging/build_bundle.py)
+# Local build output (the packaging chains' dist/)
 /dist/
+
+# Locally generated edge config (devtools/build_edge_config.py says --out configs/edge);
+# the shipped one is generated at package time, never committed from a checkout
+/configs/
 
 # The tools' local caches (the credits the checklist generator resolved, and the like)
 /.cache/
+
+# The build farm's local state, when NX2A_FARM_DIR points into the checkout
+/.farm/
 
 # The phone app: the payload it ships (the rootfs, the build tools) and the Gradle build
 /packaging/android-apk/.cache/
@@ -45,6 +51,7 @@ title.keys
 /android/.agentbridge/
 android/gradle/gradle-daemon-jvm.properties
 
+
 # the model side (the training pipeline, the evaluation) moved to the private
 # repository zFitness/nx2-memory; .venv-train is the old training venv, kept
 # only until the new repository's own venv is in place
@@ -52,4 +59,10 @@ android/gradle/gradle-daemon-jvm.properties
 # the work dir: the fetched model (devtools/fetch_memory_model.py) and the
 # corpus the old pipeline left behind
 .memembed
+.memembed-m5
 /.memembed*/
+# The ARM64 Linux package (packaging/arm-linux/build_appimage.py): the pinned downloads it caches and its output
+/packaging/arm-linux/.cache/
+/packaging/arm-linux/dist/
+/packaging/arm-linux/dist-*/
+browse/

@@ -20,7 +20,9 @@ class UnrealAllocator(unittest.TestCase):
         c = Path(cls.temp.name) / 'check.c'
         cls.exe = Path(cls.temp.name) / 'check'
         c.write_text(harness.replace('PRODUCTION_ALLOCATOR', cut), encoding='utf-8')
-        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+        # -D__ANDROID__: the contract under test is Android's (bionic's tiny bin is eight-byte
+        # aligned); the production code takes its Android path (always memalign) only with it
+        subprocess.run(['cc', '-std=c11', '-D__ANDROID__', '-Wall', '-Wextra', '-Werror',
                         '-Wno-unused-function', str(c), '-o', str(cls.exe)], check=True)
 
     def check_contract(self, mode):

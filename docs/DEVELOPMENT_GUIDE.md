@@ -1,6 +1,6 @@
 # Development guide
 
-How to run nx2android from the repository, build the player's bundle and send changes. Players need none of this: the [README](../README.md) and [packaging/INSTALL.md](../packaging/INSTALL.md) cover the app. How the pieces fit together: [ARCHITECTURE.md](ARCHITECTURE.md). A new machine starts at [GETTING_STARTED.md](GETTING_STARTED.md).
+How to run nx2android from the repository and send changes. Players need none of this: the [README](../README.md) and [packaging/INSTALL.md](../packaging/INSTALL.md) cover the app. How the pieces fit together: [ARCHITECTURE.md](ARCHITECTURE.md). A new machine starts at [GETTING_STARTED.md](GETTING_STARTED.md). Pitfalls and debugging recipes from real sessions: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ## Setup from the repository
 
@@ -45,7 +45,20 @@ count (eight if unavailable). Serial rewriting reduces concurrent work but does
 not cap a single module's memory use. Changing `--jobs` preserves reusable
 rewrite outputs, so a completed rewrite need not run again for a different limit.
 
+An indirect tail call may load its target with `ldp x18, xN, [xM]`, restore a
+fixed-size frame, and branch before later error blocks. When every other
+`br x18` form fails, the rewriter tries nxnative's padded-thunk and framed
+tail-call proofs before stopping at `jump table <addr>`, so a module that already
+rewrites keeps its output. It still refuses an unproven `br x18`. Synthetic
+coverage is in `tests/test_x18_tail_calls.py` and
+`tests/test_x18_tail_call_forms.py`. A fresh port is still needed to confirm a
+failing game's whole module.
+
 The data pack (`NeoTheWorldEndsWithYou-data/`) appears in the game folder (`-o` picks another); the phone app runs the game from it. `python -m porter install <App>-data` installs a port made earlier; with `--romfs-at <folder on the device>` the app reads the game's RomFS from a folder already there (an emulator's dump of the same version) instead of a copy in its files folder ([ARCHITECTURE.md](ARCHITECTURE.md#the-port)). The first port takes a while (extraction, rewriting the game's code, translating its shaders); later ones reuse what has not changed. `python -m porter -h` lists the commands.
+
+Set **Game language** to **Follow Android system language** in the GUI, or pass `--language system`.
+At launch the Android host maps the device's locale to a language supported by the game.
+Restart the app after changing the device language.
 
 ### Saves
 
@@ -80,12 +93,31 @@ python -m porter host --package org.nx2a.supermario3dworld
 
 It refuses when the game's code on the device was rewritten with other rewriter sources than this checkout's; then port the game again from its files. It also refuses a host built from another profile header than this checkout's (another layout, `--alias-headroom` or a derived profile); a header that differs only by defines added later that are off (`ADDED_DEFINES` in `porter/host.py`) is accepted. The data pack is not changed. How it works: [ARCHITECTURE.md](ARCHITECTURE.md#the-port).
 
+### Reporting subgroup fallback rendering problems
+
+A `subgroups of one invocation` shader log entry means the device lacks subgroup
+operations required by that shader stage. Its `original` field lists static
+SPIR-V instruction counts (`op<number>=<count>`) and subgroup BuiltIn decoration
+counts (`bi<number>=<count>`) before the fallback. These are not execution counts.
+For example, `op339` is Ballot, `op345` is Shuffle, `op346` is ShuffleXor,
+`op347`/`op348` are ShuffleUp/ShuffleDown, and `op365`/`op366` are
+QuadBroadcast/QuadSwap. `bi41` is SubgroupLocalInvocationId. A trailing `...`
+means the list was truncated. The report contains no shader operands or binaries.
+
+Include the checkout commit (`git rev-parse HEAD`), game version, device and
+driver version, a screenshot of the affected scene, and the complete startup and
+gameplay log. Keep the game version, scene and settings fixed when comparing
+drivers. The presence of a fallback entry alone does not establish the cause of
+corruption: single-invocation behavior can preserve scalarization patterns, but
+does not reproduce algorithms that require values from neighboring lanes.
+Disabling it can submit unsupported operations to the driver and is not a
+recommended correctness comparison.
+
 ## Layout
 
 - `porter/`: the port pipeline (`python -m porter`).
-- `gui/`: the desktop app (`python -m gui`).
 - `nxnative/`: our fork of nxnative (see [nxnative](#nxnative)), with the Android runtime in `nxnative/dm/android/` and the game profiles in `nxnative/dm/games/`.
-- `packaging/`: the player's bundle (`python packaging/build_bundle.py`).
+- `packaging/`: the phone APK (`android-apk/`) and the ARM64 AppImage line (`arm-linux/`).
 - `devtools/`: scripts for bringing up a game on a connected device (`devtools/device.json` names the device: `{"serial": "...", "package": "..."}`).
 - `phone_tools/`: the tools that travel with the app into the player's tool tree (`tool/tools/`), run on the phone with the guest python: `memory_search.py` searches what this phone knows (the upstream's cases, the knowledge documents, the closed issues, the player's own case files), `memory_embed.py` reads the static embedding model.
 - `probes/`, `RESEARCH.md`: the feasibility study and the first on-device probes.
@@ -115,9 +147,9 @@ Each game is a profile in `nxnative/dm/games/<title ID>/` with an `android.tsv`:
 
 ## Releases and version numbers
 
-This line's versions are the upstream base it carries. `porter/__init__.py` holds that base (`0.MINOR.PATCH` of the upstream nxnative the line is forked from), and the release tag is the base with the line's own pre-release stage on it: `v<base>-alphaNN` — `v0.3.0-alpha02` for the base `0.3.0`'s second alpha — or `v<base>` itself (`v0.3.0`) for the released version of that base. A pre-release is published as a GitHub pre-release (`--prerelease`), so it does not become the repository's "Latest" release: the players on the released version are not pushed onto an alpha, and the app's update check stays on the released one. Picking up a new upstream base bumps that version (`0.4.0` → `v0.4.0-alpha01`).
+This line's versions are the upstream base it carries. `porter/__init__.py` holds that base (`0.MINOR.PATCH`, currently `0.4.1` — read the file, do not copy from memory), and the release tag is the base with the line's own pre-release stage on it: `v<base>-alphaNN` — `v0.4.1-alpha02` for the base `0.4.1`'s second alpha — or `v<base>` itself (`v0.4.0`) for the released version of that base. A pre-release is published as a GitHub pre-release (`--prerelease`), so it does not become the repository's "Latest" release: the players on the released version are not pushed onto an alpha, and the app's update check stays on the released one. An alpha can be made the current version by having its pre-release flag lifted and `make_latest` set explicitly (see AGENTS.md §3). Picking up a new upstream base bumps that version (`0.4.0` → `v0.4.0-alpha01`).
 
-The phone app says the same version: its `versionName` in `android/app/build.gradle.kts` is `0.3.0-alpha02`, the tag without the `v`, so the update check can tell which release is newer than the app that is running. The first release's own writing (`v0.3-android`) is still read, as the base's first alpha, so an app from before knows what the releases are like.
+The phone app says the same version: its `versionName` in `android/app/build.gradle.kts` matches the tag without the `v` (currently `0.4.1-alpha02` — again, read the file), so the update check can tell which release is newer than the app that is running. The first release's own writing (`v0.3-android`) is still read, as the base's first alpha, so an app from before knows what the releases are like.
 
 A release checks only the games it adds or fixes, not the older ones; a break in an older game is fixed by a later patch release. The version is raised by a commit `chore(release): version <x.y.z>`.
 
@@ -143,17 +175,14 @@ Every netdisk is a target of its own — its own credentials, its own tool, its 
 
 The Quark target puts them into `我的/nx2AndroidX` (the folder the share link points at) and moves the older versions into `我的/旧版本`: the folder the players see holds the current version, and the history stays.
 
-## Building the bundle
+## Packaging
 
 ```
-python -m pip install -r requirements.txt pyinstaller
-python packaging/build_bootloader.py      (Windows only)
-python packaging/build_bundle.py
+bash packaging/android-apk/build_apk.sh          # the payload and a debug APK
+bash packaging/android-apk/build_apk.sh release  # a release APK
 ```
 
-On Windows, `build_bootloader.py` compiles PyInstaller's launcher on this PC (it needs the Microsoft C++ Build Tools), because a few antivirus engines flag the prebuilt one every PyInstaller app shares. Run it again after installing or upgrading PyInstaller.
-
-`dist/nx2android/` and `dist/nx2android-<version>-<os>-<cpu>.zip` (`windows-x64`, `macos-arm64`, `linux-x64`, `linux-arm64`): the app, the committed `nxnative/` and the install guide; no toolchains, keys or game files. Publishing a release builds the macOS, Windows and Linux zips on GitHub's runners and attaches them (`.github/workflows/release-macos.yml`, `release-windows.yml`, `release-linux.yml`, which builds both Linux cpus on Ubuntu 24.04 (`ubuntu-latest` for x64, so the system libraries the bundle carries are never older than glibc 2.39); `--clobber` replaces a zip of the same name, so do not upload them by hand). The Linux workflow also packs each Linux bundle as `nx2android-<version>-linux-<cpu>.AppImage` (`packaging/build_appimage.py`, on Linux after `build_bundle.py`; it downloads appimagetool and the AppImage runtime at pinned versions) and starts it once as a check. An AppImage is a read-only mount at a new path each launch, so the app copies `nxnative/` to the user folder once for each AppImage and runs the engine from there (`porter/paths.py` `engine_copy`). Run either workflow by hand (Actions → Run workflow) for a test build of a branch, kept as the run's artifact.
+The ARM64 Linux AppImage (the launcher the tablet runs) has its own chain and README: `packaging/arm-linux/` (`build_appimage_frozen.py`, with the older `build_appimage.py` AppDir chain beside it). An AppImage is a read-only mount at a new path each launch, so the engine it runs is copied to the user folder once per package (`porter/paths.py` `engine_copy`, `launcher/appimage.py`). This fork builds no desktop bundle: the desktop player is the upstream project's.
 
 ## Android motion
 
@@ -172,12 +201,20 @@ and directional cap throws and Tears of the Kingdom bow aiming is still required
 before enabling the opt-in in a profile. Host sensor tests verify routing and
 axis preservation, not game recognition or device behavior.
 
-The phone app has the same two switches in the game's drawer (the **Controls** tab): they are
-handed to the host as env rows when the game starts and reach the running game over JNI
-(`motionSet`, the way the frame rate step does), so a change takes effect at once, without
-restarting the game. One game has one pair. The display's rotation comes from the app's Activity
-through JNI (`Display.getRotation()`): the app's player front end has no Activity of its own, so
-it asks for it.
+The phone app keeps the two switches per game and hands them to the host as env rows when the
+game starts (`DM_MOTION`, `DM_MOTION_RAW`). The pause menu's Game tab carries **Motion aiming**
+(`OVM_MOTION`): it flips `DM_MOTION` live (the gyroscope registers or unregisters at once) and
+persists `motion=` in the pack's `settings.txt`, which shadows the env rows from the first press
+— the same rule as `fps_target`. `DM_MOTION_RAW` stays an env/profile setting. The display's
+rotation comes from the app's Activity through JNI (`Display.getRotation()`): the app's player
+front end has no Activity of its own, so it asks for it.
+
+The sensors live on the front end's input thread (`input_thread`: the accelerometer and
+gyroscope, the display's rotation and refresh polling). Both shells start it through
+`dm_front_input_start()` (`front_input.h`) — the NativeActivity's `onCreate` and the app's JNI
+adapter alike. The adapter missed it when the neutral core replaced the player front end, so
+v0.4.1-alpha03/04 never registered a sensor (`dumpsys sensorservice` shows no connection from
+the app's uid) and motion aiming was dead; the fix is the one call in `Native_start`.
 
 ## Tests
 
@@ -340,6 +377,15 @@ The `sync-scan`, `sync-protect`, `sync-upload` and `sync-baseline` phases report
 
 Eligible transfer-only completion also reuses NVN CPU_UNCACHED baselines. Native cases cover coherent and simulated non-coherent memory, empty/disjoint writes, independent CPU changes, incremental and clean snapshot volume, and fallback-to-eligible transitions. The old exclusion fails these tests. This does not change CPU_UNCACHED merge coverage for uncertain submissions; their baselines are reused too (no full snapshot of the pool at the next sync).
 
+`test_observation_cut_calls` exercises the production cut checks and observation-gate
+emission on synthetic instructions. It covers a removed call, original-byte mismatches,
+non-call NOPs, non-NOP replacements and overlapping rewrite sites. These checks do
+not require game files and do not establish real-game rewrite or Android compatibility.
+
+## Pull requests
+
+A pull request needs at least one run on a real Android device by its author, named in its text (device, driver, game and version, commit, what was played, proof). Community testers only confirm a tested result. [CONTRIBUTING.md](../CONTRIBUTING.md) has the full rule; `.github/pull_request_template.md` asks for each item.
+
 ## Commit messages
 
 [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/), with commitlint's `config-conventional` types and limits:
@@ -434,15 +480,13 @@ Two changes in the tool itself make it run on an ARM64 Linux host:
 - `porter/toolchain.py` finds an NDK that ships with the program (`NX2A_NDK`), and `porter/fetch.py` does not
   fetch adb on an ARM64 Linux host (Google ships platform-tools for Linux as x86-64 only).
 
-The frame generation's switch: the host the app builds links the code of `nxnative/dm/android/lsfg/` by default. Build
-the app with `-PnxLsfg=false` and the host is built without it — a smaller host, with the frame generation reporting
-that it is not in this build; the same host built by the command line is `porter port --no-lsfg`. The switch does not
-change the license of the build: the code it is made from is GPL-3.0-or-later either way.
-[android/NOTICE.md](../android/NOTICE.md) says what that means for the app.
+The frame generation is not in this line: there is no `lsfg/` tree, no switch and no `--no-lsfg`. The host the app
+builds carries no copyleft component beyond the repository's own code, and the license of the build does not change
+with it. [android/NOTICE.md](../android/NOTICE.md) says what that means for the app.
 
 ## Testing the physical controller without a controller
 
-The physical controller's path (the app's gamepad center, the mapping table, the host's dictionary) can be tested
+The physical controller's path (the app's axis roles, the host's dictionary) can be tested
 on a phone without a controller in hand: `devtools/uinput_pad.c` is a virtual gamepad that sends the same kernel
 events a pad sends.
 
@@ -478,8 +522,9 @@ keeps its own licenses. Three rules when the tree changes:
 
 ## Optional native keyboard
 
-This is upstream's APK front end (the `org.nx2a` activities): this line's app front (`front_player.c`) does not build
-it, so the option only affects the legacy APK path.
+The upstream activities (`org.nx2a`) belong to the exported APK path: the phone's own port makes no APK (the app
+runs the game, and the in-game text entry is the front's overlay keyboard), so the option only applies to a legacy
+desktop APK build.
 
 `python -m porter port <folder> --native-keyboard` packages `org.nx2a.GameActivity` and its Unicode EditText dialog. Combine it with `--external-display` to select `org.nx2a.KeyboardExternalActivity`; external display alone keeps its controller keyboard. These opt-in activities require JDK `javac` plus SDK platform and build-tools; ordinary NativeActivity builds remain code-less and keep the controller keyboard. Installation and save requests resolve the installed package's launcher activity, including ports built before this option existed.
 

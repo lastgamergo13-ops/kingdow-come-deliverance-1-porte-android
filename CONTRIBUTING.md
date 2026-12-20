@@ -1,4 +1,4 @@
-# Contributing to nx2androidX
+# Contributing to nx2Arm
 
 Thank you for looking. This project runs Switch games on Android: the game's own code runs on the phone,
 the console's system services are stood in for by a host, and the graphics are replayed on Vulkan.

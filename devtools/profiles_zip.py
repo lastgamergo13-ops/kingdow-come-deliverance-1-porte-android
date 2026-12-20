@@ -19,7 +19,7 @@ from porter.revision import PROFILES_COMMIT, PROFILES_REVISION   # noqa: E402
 ID = re.compile(r'^[0-9A-F]{16}$')
 
 
-def cut(games: Path, out: Path):
+def cut(games: Path, out: Path, revision=None, commit=None):
     """Writes the package: the profile folders, and the manifest that says what it is.
 
     The package is reproducible: the same profiles give the same bytes, so the digest of the file is the digest of
@@ -28,10 +28,16 @@ def cut(games: Path, out: Path):
     inside says what the profiles are (the revision and the upstream commit), not when the package was cut.
 
     The manifest that goes beside the package (what the app carries) has the cut's date as well.
+
+    [revision] and [commit] override the module's own label when the profiles come from another tree than this
+    checkout's (the APK build cuts the rolling package from the edge ref's games tree): the receipt says what the
+    source tree is, not what this checkout's porter/revision.py says.
     """
     ids = sorted(d.name for d in games.iterdir() if d.is_dir() and ID.match(d.name))
     if not ids: raise SystemExit(f'{games} holds no game profile')
-    manifest = {'revision': PROFILES_REVISION, 'commit': PROFILES_COMMIT, 'count': len(ids), 'ids': ids}
+    manifest = {'revision': PROFILES_REVISION if revision is None else revision,
+                'commit': PROFILES_COMMIT if commit is None else commit,
+                'count': len(ids), 'ids': ids}
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         _write(zf, 'manifest.json', json.dumps(manifest, indent=2) + '\n')
@@ -70,12 +76,12 @@ def write_manifest(manifest: dict, path: Path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--out', default='', help='the package to write (default: <out dir>/nx2a-profiles-r<revision>-<commit>.zip)')
+    ap.add_argument('--out', default='', help='the package to write (default: <out dir>/nx2arm-profiles-r<revision>-<commit>.zip)')
     ap.add_argument('--games', default=str(REPO / 'nxnative/dm/games'), help='the profiles folder')
     ap.add_argument('--out-dir', default=str(REPO / 'dist'), help='where the package goes when --out is not given')
     a = ap.parse_args()
     games = Path(a.games)
-    out = Path(a.out) if a.out else Path(a.out_dir) / f'nx2a-profiles-r{PROFILES_REVISION}-{PROFILES_COMMIT[:8]}.zip'
+    out = Path(a.out) if a.out else Path(a.out_dir) / f'nx2arm-profiles-r{PROFILES_REVISION}-{PROFILES_COMMIT[:8]}.zip'
     manifest, _ = cut(games, out)
     write_manifest(manifest, out.with_suffix('.json'))
     print(f'{out}\n{manifest["count"]} game profile(s), r{manifest["revision"]} ({manifest["commit"][:8]}), {manifest["size"] / 2**20:.1f} MB, sha256 {manifest["sha256"][:16]}')

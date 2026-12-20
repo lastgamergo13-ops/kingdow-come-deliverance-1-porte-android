@@ -35,6 +35,12 @@ mem_stack	0x10000000
 app_pool	0xCD500000
 sys_resource	0x0
 
+# ---- Pacing ----
+# The game presents at interval 2 (30 fps) in the field and at interval 1 (60 fps) on the title, loading and menu screens. Its menus step by the time that really
+# passed: the main menu's open animation took 200-300 ms at 60 fps and 370 ms at 30 (screen recordings on the Odin 2; frame-stepped it would take twice as long), and the
+# save loaded in the same 56 s. With the main menu open, 30 fps drew 657 mA at GPU 10 % against 770 mA at GPU 20 % for 60; porter's --fps60 lifts the ceiling
+fps_ceiling	30
+
 # ---- Shader split (shader_split.py; GLSLC outputs in the G2S containers of Data/NX/Shader/*.g1s, ShaderOriginal/*.fpo / *.cpo, the elixir archives, PostEffect/pe_pack.elixir.gz in Gust's chunked zlib, and main) ----
 shader_groups	/Data/=data /Event/=event /Saves/=saves /Script/=script /DLC/=dlc
 shader_note	Atelier Ryza: Ever Darkness & the Secret Hideout DX shaders

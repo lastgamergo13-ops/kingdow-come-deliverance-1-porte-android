@@ -30,7 +30,7 @@ class FolderScannerTest {
         val pack = File(out, "HadesIIData-data")
         File(pack, "host").mkdirs()
         File(pack, "nx2a-data.json").writeText("""{"title_id":"0100000000010000","name":"Hades II","package":"org.nx2a.hades"}""")
-        File(pack, "host/libdmplay.so").writeText("ELF")
+        File(pack, "host/libdmhost.so").writeText("ELF")   // the host's place is a convention
         File(pack, "icon.png").writeBytes(byteArrayOf(1))
         // another data pack whose host is gone: it remains visible so it can be rebuilt or deleted
         val orphan = File(out, "Gone-data")
@@ -75,24 +75,30 @@ class FolderScannerTest {
     fun `a pack that reads its files from the work folder needs that folder`() {
         val out = tmpDir()
         val work = tmpDir()
+        val runtimes = tmpDir()
         val romfs = File(work, "extract/v1/RomFS").apply { mkdirs() }
         val pack = File(out, "Game-data")
         File(pack, "host").mkdirs()
         File(pack, "nx2a-data.json").writeText(
-            """{"title_id":"0100000000010000","host":"host/libdmplay.so","player_api_revision":${PlayerApiRevision.CURRENT},"romfs_at":"${romfs.absolutePath}"}""")
-        File(pack, "host/libdmplay.so").writeText("ELF")
+            """{"title_id":"0100000000010000"}""")
+        File(pack, "host/libdmhost.so").writeText("ELF")
+        // where the game's files live is in the runtime's marker, not in the manifest
+        val dir = File(runtimes, "0100000000010000")
+        dir.mkdirs()
+        File(dir, "build.json").writeText(
+            """{"profile_h":"","romfs":"${romfs.absolutePath}"}""")
 
-        val p = LibraryFileScanner.outIndex(out)["0100000000010000"]!!
+        val p = LibraryFileScanner.outIndex(out, runtimes)["0100000000010000"]!!
         assertEquals(romfs.absolutePath, p.romfsAt)
         assertFalse(p.romfsMissing)
         assertTrue(p.runnable)          // the folder is there
 
         romfs.delete()                  // the player cleared the build cache
-        val gone = LibraryFileScanner.outIndex(out)["0100000000010000"]!!
+        val gone = LibraryFileScanner.outIndex(out, runtimes)["0100000000010000"]!!
         assertTrue(gone.romfsMissing)
         assertFalse(gone.runnable)      // the game cannot run without it
         assertFalse(gone.needsRuntimeUpdate)   // the host is fine: it is the game's files that are gone
-        out.deleteRecursively(); work.deleteRecursively()
+        out.deleteRecursively(); work.deleteRecursively(); runtimes.deleteRecursively()
     }
 
     /** 老的数据包自带 RomFS：没有这一项，删工作区不影响它 */
@@ -102,17 +108,20 @@ class FolderScannerTest {
         val pack = File(out, "Old-data")
         File(pack, "host").mkdirs()
         File(pack, "nx2a-data.json").writeText("""{"title_id":"0100000000010000"}""")
-        File(pack, "host/libdmplay.so").writeText("ELF")
+        File(pack, "host/libdmplay.so").writeText("ELF")   // the old front's library: not the host (host/libdmhost.so) any more
 
         val p = LibraryFileScanner.outIndex(out)["0100000000010000"]!!
         assertEquals("", p.romfsAt)
         assertFalse(p.romfsMissing)
+        assertFalse(p.hasHost)          // no libdmhost.so in the pack and no runtime marker: the runtime is rebuilt
+        assertTrue(p.needsRuntimeUpdate)
         out.deleteRecursively()
     }
 
     /**
      * 新格式的包（清单没有 host 字段）：运行库在统一目录里，可跑与否由目录侧的构建标记说了算——
-     * 标记在且接口版本对得上就能跑（启动零拷贝）；标记没了或对不上就是「需要重建」。
+     * 标记在就能跑（启动零拷贝；标记最后落盘，它在就说明运行库完整）；标记没了就是「需要重建」。
+     * 标记里残留的旧版本计数字段（player_api_revision）被忽略：App 更新从不让既有运行库变成「要重建」。
      */
     @Test
     fun `a new-format pack runs on the runtime folder's build marker`() {
@@ -121,7 +130,7 @@ class FolderScannerTest {
         val pack = File(out, "Game-data")
         pack.mkdirs()
         File(pack, "nx2a-data.json").writeText(
-            """{"title_id":"0100000000010000","player_api_revision":${PlayerApiRevision.CURRENT}}""")
+            """{"title_id":"0100000000010000"}""")
 
         // 目录里还没有运行库：不能跑，需要重建（也不是只有清单的空壳——新格式以目录为准）
         var p = LibraryFileScanner.outIndex(out, runtimes)["0100000000010000"]!!
@@ -129,26 +138,26 @@ class FolderScannerTest {
         assertTrue(p.needsRuntimeUpdate)
         assertFalse(p.hasHost)
 
-        // 目录里一份标记对得上的完整运行库：能跑
+        // 目录里一份带标记的完整运行库：能跑
         val dir = File(runtimes, "0100000000010000")
         dir.mkdirs()
-        File(dir, "libdmplay.so").writeText("ELF")
+        File(dir, "libdmhost.so").writeText("ELF")
         for (h in listOf("libhook_impl.so", "libmain_hook.so", "libfile_redirect_hook.so", "libgsl_alloc_hook.so")) {
             File(dir, h).writeText("ELF")
         }
         File(dir, "build.json").writeText(
-            """{"player_api_revision":${PlayerApiRevision.CURRENT},"profile_h":"","no_lsfg":false}""")
+            """{"profile_h":"","no_lsfg":false}""")
         p = LibraryFileScanner.outIndex(out, runtimes)["0100000000010000"]!!
         assertTrue(p.runnable)
         assertFalse(p.needsRuntimeUpdate)
         assertTrue(p.hasHost)
 
-        // 接口版本对不上（app 升级了）：要重建
+        // 标记里残留旧版本计数（app 升级前的构建）：字段被忽略，照样能跑——App 更新不触发重建
         File(dir, "build.json").writeText(
-            """{"player_api_revision":${PlayerApiRevision.CURRENT - 1},"profile_h":"","no_lsfg":false}""")
+            """{"player_api_revision":9,"profile_h":"","no_lsfg":false}""")
         p = LibraryFileScanner.outIndex(out, runtimes)["0100000000010000"]!!
-        assertFalse(p.runnable)
-        assertTrue(p.needsRuntimeUpdate)
+        assertTrue(p.runnable)
+        assertFalse(p.needsRuntimeUpdate)
 
         out.deleteRecursively(); runtimes.deleteRecursively()
     }

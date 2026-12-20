@@ -22,6 +22,9 @@ class AdaptiveFrameRate(unittest.TestCase):
         controller = csrc.between(src, 'static const int64_t STEPS[]', '// hle_nvn.c, the first acquire')
         hint, shown = controller.index('// The frame\'s work to the CPU hint'), controller.index('// The frames\' time on screen')
         controller = controller[:hint] + controller[shown:]   # without hint_report: the Android hint API (H, g_hint), called only from dm_perf_frame
+        weak = '__attribute__((weak)) uint64_t dm_nvn_interval_changes(void) { return 0; }'
+        self.assertIn(weak, controller)
+        controller = controller.replace(weak, 'static uint64_t g_test_itv; uint64_t dm_nvn_interval_changes(void) { return g_test_itv; }')   # the game's interval changes, set by the test
         harness = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -58,7 +61,7 @@ int main(int argc, char **argv) {
         // a step the host does not know lets the rate adapt again (the variable is read every 30th frame)
         setenv("DM_FPS_PIN", "50", 1);
         policy_refresh();
-        g_step = 1; g_last_change = 0; g_nwork = 64; g_nshown = 64;
+        g_step = 1; g_last_change = 1000000000ll; g_nwork = 64; g_nshown = 64;   // (1 s before now: the 4 s settle is past, the release is judged at once)
         for (int i = 0; i < 64; i++) { g_work_hist[i] = 27000000; g_late[i] = i < 7; }
         for (int i = 0; i < 31; i++) adapt_frame(27000000, 6000000000ll);
         assert(g_step == 2);   // 30 fps: the work decides again
@@ -77,7 +80,13 @@ int main(int argc, char **argv) {
         assert(g_step == 0);   // 60 fps: the pin pulled it back up
         return 0;
     }
-    g_step = 1; g_last_change = 1000000000ll; g_up_hold = 20000000000ll;
+    // launch: the first frame starts the four-second settle, so slow start-up frames step nothing down
+    for (int i = 0; i < 64; i++) g_work_hist[i] = 30000000;
+    g_nwork = 64;
+    adapt_frame(30000000, 500000000ll);
+    assert(g_step == 0 && g_last_change == 500000000ll);
+    adapt_frame(30000000, 3000000000ll);
+    assert(g_step == 0);   g_step = 1; g_last_change = 1000000000ll; g_up_hold = 20000000000ll;
     g_nwork = 64; g_nshown = 64;
     for (int i = 0; i < 64; i++) g_work_hist[i] = mixed_work(i);
     assert(work_pct(50) == 15000000 && work_pct(90) == 27000000);
@@ -99,7 +108,27 @@ int main(int argc, char **argv) {
     assert(g_step == 1 && g_last_change == 26000000000ll);
     assert(g_up_hold == 40000000000ll);  // a failed recovery doubles the hold
     assert(g_nwork == 0 && g_nshown == 0 && g_ok_frames == 0);
-    return 0;
+    dm_perf_framegen_rate(60);
+    assert(dm_present_period_adapt(16666667) == 33333334 && g_game_period == 33333334);
+    assert(dm_present_period_adapt(50000000) == 50000000);
+    dm_perf_framegen_rate(48);
+    assert(dm_present_period_adapt(16666667) == 41666667 && g_game_period == 41666667);
+    adapt_frame(15000000, 30000000000ll);
+    assert(g_nwork == 0 && g_step == 1);
+    dm_perf_framegen_rate(0);
+    assert(dm_present_period_adapt(16666667) == 25000000 && g_game_period == 16666667);
+
+    // a game that flips its own present interval under our 40 fps step (its own 60/30 controller) goes back to the top step for good
+    g_last_change = 26000000000ll;   // (the changes are counted from the last frame at the top step)
+    adapt_frame(19000000, 26100000000ll);
+    g_test_itv += 5; adapt_frame(19000000, 26600000000ll);
+    assert(g_step == 1 && !g_game_paces);   // five changes: not yet
+    g_test_itv += 1; adapt_frame(19000000, 26900000000ll);
+    assert(g_step == 0 && g_game_paces);
+    g_nwork = 64; g_nshown = 64; for (int i = 0; i < 64; i++) { g_work_hist[i] = 30000000; g_late[i] = 1; }
+    adapt_frame(30000000, 40000000000ll);
+    assert(g_step == 0);   // no more steps
+    assert(dm_present_period_adapt(16666667) == 16666667);   return 0;
 }
 '''
         with tempfile.TemporaryDirectory(prefix='nx2a_adaptive_') as tmp:

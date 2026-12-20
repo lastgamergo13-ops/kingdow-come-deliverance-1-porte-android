@@ -1,5 +1,5 @@
 # Roda UMA vez (Actions > Espelhar dependencias > Run workflow).
-# Copia para o seu proprio repositorio (release "deps") tudo que o build do APK baixava de fora,
+# Copia para o seu proprio repositorio (release "deps-arm-quick") tudo que o build do APK baixava de fora,
 # conferindo as somas de verificacao. Depois disso o build usa so a sua copia.
 name: Espelhar dependencias
 
@@ -76,8 +76,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if ! gh release view deps -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create deps -R "$GITHUB_REPOSITORY" --prerelease --title "Dependencias (copia propria)" \
+          if ! gh release view deps-arm-quick -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create deps-arm-quick -R "$GITHUB_REPOSITORY" --prerelease --title "Dependencias (copia propria)" \
               --notes "Arquivos que o build do APK usa. Nao apague."
           fi
-          gh release upload deps deps/* -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload deps-arm-quick deps/* -R "$GITHUB_REPOSITORY" --clobber

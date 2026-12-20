@@ -76,7 +76,7 @@ int touch_fill_n(void *out, int max, uint64_t now_ns) {
     pthread_mutex_unlock(&g_tl);
     int32_t cnt = k; memcpy(o + 0, &samp, 8); memcpy(o + 8, &cnt, 4);
     // DM_TOUCH_LOG=1 (acceptance diagnostics): each read with non-zero touch points logs one line -- sample number, touch count, and for each point finger_id / panel x,y / attributes (1 Start, 2 End); capped at 500 lines
-    static int lg = -1, nl; if (lg < 0) lg = getenv("DM_TOUCH_LOG") != NULL;
+    static int lg = -1, nl; if (lg < 0) { const char *e = getenv("DM_TOUCH_LOG"); lg = e && !strcmp(e, "1"); }
     if (lg && k && nl < 500) {
         char b[256]; int m = snprintf(b, sizeof b, "touch read sample %lld points %d", (long long)samp, k);
         for (int i = 0; i < k && m < (int)sizeof b - 40; i++) { int32_t v[4]; memcpy(v, o + 0x10 + 0x28 * i + 0x08, 16);
@@ -171,7 +171,7 @@ static void gesture_sample(uint64_t now) {
     } else if (ltype == GT_COMPLETE || ltype == GT_CANCEL) g_gctx++;
     s.ctx = g_gctx; s.type = type; s.attr = attr; s.x = g.mx; s.y = g.my; s.npt = g.n; memcpy(s.pt, g.pt, sizeof s.pt);
     g_glast = g; g_gupd_ns = now; g_gr[g_gw++ % 16] = s;
-    static int lg = -1, nl; if (lg < 0) lg = getenv("DM_TOUCH_LOG") != NULL;   // DM_TOUCH_LOG=1 also logs each gesture entry (up to 500 lines)
+    static int lg = -1, nl; if (lg < 0) { const char *e = getenv("DM_TOUCH_LOG"); lg = e && !strcmp(e, "1"); }   // DM_TOUCH_LOG=1 also logs each gesture entry (up to 500 lines)
     if (lg && nl < 500) { LOG("gesture #%lld context %lld type %d (%d,%d) delta (%d,%d) points %d attributes %#x direction %d", (long long)s.samp, (long long)s.ctx, s.type, s.x, s.y, s.dx, s.dy, s.npt, s.attr, s.dir); nl++; }
 }
 // Fill up to n GestureStates, newest first; returns how many
@@ -183,4 +183,30 @@ int gesture_fill(void *out, int n, uint64_t now_ns) {
     for (int i = 0; i < k; i++) memcpy((uint8_t *)out + 0x60 * (size_t)i, &g_gr[(g_gw - 1 - (uint64_t)i) % 16], 0x60);
     pthread_mutex_unlock(&g_tl);
     return k;
+}
+
+// GetTouchScreenStates (hle_hid.c touch_states_read) fills every entry the game asks for (at most 16), newest first, as hid's ring does on a console once it has run for a moment.
+// It used to fill entry 0 and return 1 (or DM_TOUCH_STATES entries). Brotato (Godot 3.6.1, main+0x1ed38) reads all 16 entries whatever the count returned, takes those whose
+// sampling number is newer than the last it handled, and walks each one's touch count: entries 1-15 were the game's stale stack, a count in the hundreds of thousands, and the
+// main thread spun in that loop for minutes after the logos (black screen, sound on). Entry i is the read i reads ago (the touch points it held then); entries older than the
+// kept reads carry only a lower sampling number and no touch point, as before the first read.
+enum { TOUCH_HIST = 16 };
+static pthread_mutex_t g_th_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t g_th[TOUCH_HIST][0x10 + 0x28 * 16];
+static uint32_t g_th_w, g_th_n;   // the next slot to write, how many are kept
+int touch_history(void *s, int N, int n, void (*read)(void *, int)) {   // read(state, N): one TouchScreenState<N> read (hle_hid.c touch_read)
+    if (n <= 0) return 0;
+    if (n > TOUCH_HIST) n = TOUCH_HIST;
+    size_t sz = 0x10 + 0x28 * (size_t)N;
+    pthread_mutex_lock(&g_th_mu);
+    uint8_t *cur = g_th[g_th_w % TOUCH_HIST];
+    read(cur, N); g_th_w++; if (g_th_n < TOUCH_HIST) g_th_n++;
+    int64_t oldest = 0;
+    for (int i = 0; i < n; i++) {
+        uint8_t *o = (uint8_t *)s + sz * (size_t)i;
+        if ((uint32_t)i < g_th_n) { memcpy(o, g_th[(g_th_w - 1 - (uint32_t)i) % TOUCH_HIST], sz); memcpy(&oldest, o, 8); }
+        else { memset(o, 0, sz); int64_t v = oldest > 0 ? --oldest : 0; memcpy(o, &v, 8); }
+    }
+    pthread_mutex_unlock(&g_th_mu);
+    return n;
 }

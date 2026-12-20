@@ -3,7 +3,6 @@ package com.nx.android.data
 import android.content.Context
 import android.os.StatFs
 import android.util.Log
-import com.nx.android.domain.PlayerApiRevision
 import java.io.File
 import java.io.IOException
 import java.util.zip.GZIPInputStream
@@ -54,6 +53,7 @@ class Env @Inject constructor(@ApplicationContext private val ctx: Context, priv
     val files = paths.files
     val rootfs = paths.rootfs
     val tool = paths.tool
+    val configs = paths.configs
     val home = paths.home
     val nxHome = paths.nxHome
     val tmp = paths.tmp
@@ -104,6 +104,9 @@ class Env @Inject constructor(@ApplicationContext private val ctx: Context, priv
             "NX2A_HOME" to nxHome.absolutePath,
             "NX2A_NDK" to "${tool}/toolchain/ndk",
             "NX2A_REPO" to tool.absolutePath,
+            // the build configs (one folder per config): outside the payload's replacement area, the
+            // environment's rebuild never touches it
+            "NX2A_CONFIGS" to paths.configs.absolutePath,
             // the build tools' own folder: the pipeline needs its libraries (the toolchain's libshaderc, which glslc
             // needs). The layout here is the app's business, so the app says where it is.
             "NX2A_TOOLCHAIN" to "${tool}/toolchain",
@@ -119,7 +122,6 @@ class Env @Inject constructor(@ApplicationContext private val ctx: Context, priv
             // the runtimes folder: the runtime a port builds goes here (one folder per title ID, with its
             // build marker), not into the pack — the launch loads it in place, no per-launch copy
             "NX2A_RUNTIMES" to paths.runtimes.absolutePath,
-            "NX2A_PLAYER_API_REVISION" to PlayerApiRevision.CURRENT.toString(),
             "PYTHONUNBUFFERED" to "1",
             "PYTHONIOENCODING" to "utf-8",
             "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT" to "1",
@@ -160,23 +162,15 @@ class Env @Inject constructor(@ApplicationContext private val ctx: Context, priv
         ""
     }
 
-    /** The stamp the environment on this phone was built with (both root and tool trees must match). */
+    /** The stamp the environment on this phone was built with. */
     private fun storedPayloadStamp(): String {
-        val filesMark = File(files, PAYLOAD_STAMP_FILE)
-        val toolMark = File(tool, PAYLOAD_STAMP_FILE)
-        if (!filesMark.isFile || !toolMark.isFile) return ""
-        if (!File(tool, "nxnative/dm/gfx/tools/shader_split.py").isFile) return ""
-        val filesStamp = filesMark.readText().trim()
-        val toolStamp = toolMark.readText().trim()
-        return if (filesStamp.isNotEmpty() && filesStamp == toolStamp) filesStamp else ""
+        val mark = File(files, PAYLOAD_STAMP_FILE)
+        return if (mark.isFile) mark.readText().trim() else ""
     }
 
     /** The environment remembers the stamp it was built with. */
     private fun storePayloadStamp(stamp: String) {
         runCatching { File(files, PAYLOAD_STAMP_FILE).writeText(stamp) }
-        runCatching {
-            if (tool.isDirectory) File(tool, PAYLOAD_STAMP_FILE).writeText(stamp)
-        }
     }
 
     /**

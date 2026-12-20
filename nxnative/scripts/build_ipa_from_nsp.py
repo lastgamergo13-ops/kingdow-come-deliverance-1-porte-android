@@ -603,6 +603,19 @@ def nsp_versions(fam, builds):
     return out
 
 
+def provisional_stale(g_dir, fam, gamemod, want_pkg=None):
+    """Versions a cached provisional profile requires that are no longer in fam."""
+    if not (Path(g_dir) / 'game.tsv').exists():
+        return []
+    g = gamemod.load(g_dir)
+    builds = g.builds()
+    pkg_ver = want_pkg or g.get('package')
+    need = g.words('shader_versions')
+    versions = ([pkg_ver] if pkg_ver else []) + [v for v in need if v != pkg_ver]
+    have = nsp_versions(fam, builds)
+    return [v for v in versions if v not in have]
+
+
 def pick_nsps(fam, have, versions):
     """For each version to extract, (base game, update or None): v0 = the base game alone, v<N> = the base game + the update with version number N. When the base game is a merged dump,
     every version extracts from the base game's own file (the update's NCAs are in it): extract() runs that through nx_extract --merged"""
@@ -921,12 +934,34 @@ def extracted(log):   # (files, bytes) from the summary lines nx_extract wrote t
     return (sum(int(n) for n, _ in rows), int(sum(float(mb) for _, mb in rows) * 2**20)) if rows else None
 
 
+def merged_patches(log, tid):
+    """The update versions a merged dump holds for title ID tid (its update's title is tid | 0x800), from nx_extract --merged's "content meta <title ID> type Patch version <N>"
+    lines in log; None without the log"""
+    try: text = log.read_text(encoding='utf-8', errors='replace')
+    except OSError: return None
+    return sorted({int(v) for t, v in re.findall(r'content meta ([0-9a-f]{16}) type Patch version (\d+)', text) if int(t, 16) == tid | 0x800})
+
+
+def merged_note(base, name, log, g):
+    """An untagged merged dump is taken for the newest update the profile registers on its name alone (nsp_versions): say which update it really holds when that is
+    another one, so a build mismatch names its cause. Issue #699: an OCTOPATH TRAVELER 0 card dump holds update 1.0.1, the profile registers 1.0.5 (v327680), and
+    the port went on from a derived profile without the game's patches and failed on the device"""
+    if name == 'v0' or merged_version(base, name) is not None: return
+    try: tid = int(str(g.get('title_id') or ''), 16)
+    except ValueError: return
+    held = merged_patches(log, tid)
+    if held is None or (held and f'v{held[-1]}' == name): return   # no log, or the update it was taken for
+    why = (f'holds update v{held[-1]}' if held else 'holds no update') + f', not {name}: its name has no [v<N>] tag, so it was taken for {name}, the newest update the game profile registers'
+    say(f'[RED] {base.name} {why}. Put the {name} update NSP beside it (named with its [v<N>] tag) to port {name}')
+
+
 def extract(nx, keys, ex, name, base, upd, cmp_dir, logs, g):   # the build IDs are checked by the caller (build_mismatch)
     dst, marker, log = ex / name, g.get('romfs_marker'), logs / f'extract_{name}.log'
     if (dst / 'ExeFS' / 'main').exists() and (dst / 'RomFS' / marker).exists():
         PROG.stage(f'extract {name}')
         say(f'reusing the extracted {name}: {dst}')
         PROG.end('reused')
+        if upd == base: merged_note(base, name, log, g)
         return dst
     tmp = ex / (name + '.partial'); rmtree(tmp)
     last = extracted(log)   # the last extraction of this version (its log is about to be overwritten) has the exact size; without one, the NSPs' size is the estimate
@@ -937,6 +972,7 @@ def extract(nx, keys, ex, name, base, upd, cmp_dir, logs, g):   # the build IDs 
                       # update's program and control NCAs carry the base game's title ID, so the ordinary pick could not tell them apart — and the version number selects the patch
                       # (0: none; an untagged dump: none passed, the newest patch in the dump, the build-ID check decides — merged_version)
         run(merged_args(nx, keys, base, tmp, merged_version(base, name)) + ([cmp_dir] if cmp_dir else []) + (['--allow-damaged'] if ALLOW_DAMAGED else []), log)
+        merged_note(base, name, log, g)
     else:
         run([nx, keys, base, upd or '-', tmp] + ([cmp_dir] if cmp_dir else []) + (['--allow-damaged'] if ALLOW_DAMAGED else []), log)
     swap_in(tmp, dst)
@@ -1419,7 +1455,8 @@ def split_shaders(py, repo, roms, mains, pkg, env, logs, g, provisional=False, o
     kf = pkg.with_name(pkg.name + '.key')
     key = None if provisional or ALLOW_DAMAGED else fingerprint(('files', tool_files(repo)), ('files', profile_files(g)),
         *[x for r, m in zip(roms, mains) for x in (('files', [m]), ('tree', r), ('files', sorted((r.parent / 'glslc_capture').glob('*.glslc'))),
-                                                   ('files', sorted((r.parent / 'ue_shaders').glob('*.ushaderbytecode'))))], *([('tree', aoc)] if aoc else []))
+                                                   ('files', sorted((r.parent / 'ue_shaders').glob('*.ushaderbytecode'))),
+                                                   ('tree', r.parent / 'ue3_shader_cache'))], *([('tree', aoc)] if aoc else []))
     if key and pkg.is_dir() and (note := reused(kf, key)) is not None:
         PROG.end(f'{note}, reused (inputs unchanged)'); return package_key(pkg)
     if oodle:   # the packs are decoded by the game's own Oodle in the Mac host (dm/host/hle_oodle.c)
@@ -1431,7 +1468,7 @@ def split_shaders(py, repo, roms, mains, pkg, env, logs, g, provisional=False, o
     m = re.search(r'shaders: (\d+) \(', (logs / 'shader_split.log').read_text(errors='replace'))
     if m and m.group(1) == '0':   # dmsh_build.py would make no library, and the iOS shader step stop with no word of why
         raise BuildError('the shader split found no shaders in main or the RomFS: the game keeps them in a form shader_split.py does not read; locate them (docs/agents) and add a reader')
-    if provisional:   # a provisional profile takes the tables as they come
+    if provisional or any(not g.table(n).is_file() for n in names):   # a provisional profile, or one shipped without its shader tables (BRAVELY DEFAULT II's phone config), takes the tables as they come
         for n in names: shutil.copyfile(tmp / 'tables' / n, g.table(n))
     else:
         # Data rows byte-identical to the profile's = the same game files the tables were built from; if not, stop (the profile's tables are left alone). Only data rows are compared: the header of Engage's profile tables was written by an older shader_split
@@ -1760,7 +1797,12 @@ def main(args=None):
         if missing: raise BuildError(f'the current Python ({sys.executable}) is missing modules: {", ".join(missing)}')
         if not shutil.which('dotnet', path=env['PATH']): raise BuildError('dotnet not found (.NET SDK 10)')
         pdir = Path(os.path.expanduser(args.profile_out or PROFILE_OUT)).resolve() if (args.profile_out or PROFILE_OUT) else nsp_dir / f'{app:016X}_build' / 'profile'
-        if (pdir / f'{app:016X}' / 'game.tsv').exists() and not (args.survey_only or SURVEY_ONLY):
+        g_prov = pdir / f'{app:016X}'
+        stale = provisional_stale(g_prov, fam, gamemod, args.package or PACKAGE) if not (args.survey_only or SURVEY_ONLY) else []
+        if stale:
+            say(f'provisional profile for {app:016X} needs {", ".join(stale)}, which is no longer in the NSP folder: re-surveying')
+            (g_prov / 'game.tsv').unlink(missing_ok=True)
+        if (g_prov / 'game.tsv').exists() and not (args.survey_only or SURVEY_ONLY):
             say(f'no game profile for {app:016X}: reusing the provisional profile from the last run (delete it to survey again)')
         else:
             facts = survey(nsp_dir, app, fam, keys, repo, py, env)

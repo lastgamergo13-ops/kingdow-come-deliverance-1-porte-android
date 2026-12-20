@@ -8,6 +8,9 @@ import org.junit.Test
 
 class GameInfoTest {
 
+    /** The report of a read that succeeded (these cases all parse one). */
+    private fun report(output: String): GameInfo = (GameInfoJson.decode(output) as GameRead.Report).info
+
     @Test
     fun `the porter's report is read out of the guest's output`() {
         val output = """
@@ -51,7 +54,7 @@ class GameInfoTest {
             }
         """.trimIndent()
 
-        val info = GameInfoJson.decode(output)!!
+        val info = report(output)
         assertEquals("0100F2C0115B6000", info.titleId)
         assertEquals("Tears of the Kingdom", info.name)
         assertEquals(GameProfileStatus.PLAYABLE, info.status)
@@ -75,7 +78,7 @@ class GameInfoTest {
             """"profile": null, "android": null, "versions": [], "pack": null, "supported": false, """ +
             """"experimental": true, "reason": "no game profile for 0100AAAA00000000", "compressed": []}"""
 
-        val info = GameInfoJson.decode(output)!!
+        val info = report(output)
         assertEquals(GameProfileStatus.UNSUPPORTED, info.status)
         assertTrue(info.experimental)
         assertFalse(info.supported)
@@ -89,7 +92,7 @@ class GameInfoTest {
         val output = """{"title_id": "0100BBBB00000000", "profile": "0100BBBB00000000", "name": "Some Game", """ +
             """"android": null, "supported": false, "experimental": true, "pack": null}"""
 
-        val info = GameInfoJson.decode(output)!!
+        val info = report(output)
         assertEquals(GameProfileStatus.IOS_ONLY, info.status)
         assertTrue(info.experimental)
         assertFalse(info.supported)
@@ -97,21 +100,44 @@ class GameInfoTest {
     }
 
     @Test
-    fun `a report that says it failed is no report`() {
-        assertNull(GameInfoJson.decode("""{"error": "no game found (an NSP, XCI, NSZ or XCZ with a title ID)"}"""))
+    fun `a report that says it failed comes back as that failure, with the porter's words`() {
+        val read = GameInfoJson.decode("""{"error": "no game found (an NSP, XCI, NSZ or XCZ with a title ID)"}""")
+        assertEquals(GameRead.Failed("no game found (an NSP, XCI, NSZ or XCZ with a title ID)"), read)
     }
 
     @Test
-    fun `output without a report is no report`() {
-        assertNull(GameInfoJson.decode(""))
-        assertNull(GameInfoJson.decode("   "))
-        assertNull(GameInfoJson.decode("nothing to read here"))
-        assertNull(GameInfoJson.decode("[1, 2, 3]"))
+    fun `output without a report is a failure carrying its last line`() {
+        assertEquals(GameRead.Failed("", GameRead.Kind.NO_ANSWER), GameInfoJson.decode(""))
+        assertEquals(GameRead.Failed("", GameRead.Kind.NO_ANSWER), GameInfoJson.decode("   "))
+        assertEquals(GameRead.Failed("nothing to read here", GameRead.Kind.NO_ANSWER), GameInfoJson.decode("nothing to read here"))
+        assertEquals(GameRead.Failed("[1, 2, 3]", GameRead.Kind.NO_ANSWER), GameInfoJson.decode("[1, 2, 3]"))
+    }
+
+    @Test
+    fun `a traceback comes back as a failure with its exception line`() {
+        val output = """
+            Traceback (most recent call last):
+              File "porter/phone_cli.py", line 168, in cmd_inspect
+                info = phone_inspect(a.folder, a.keys)
+            porter.upstream.BuildError: no NSP with a readable title ID in /games (maliao1.xci: no ticket and no [title ID] in the name: no prod.keys to read the title ID from the NCA headers)
+        """.trimIndent()
+        val read = GameInfoJson.decode(output) as GameRead.Failed
+        assertEquals(GameRead.Kind.NO_ANSWER, read.kind)
+        assertTrue(read.message.startsWith("porter.upstream.BuildError: no NSP with a readable title ID"))
+        assertTrue(read.mentionsKeys)
+    }
+
+    @Test
+    fun `a failure names keys only when the porter does`() {
+        assertTrue(GameRead.Failed("no prod.keys to read the title ID from the NCA headers").mentionsKeys)
+        assertTrue(GameRead.Failed("put the title ID in the base game's name").mentionsKeys)
+        assertFalse(GameRead.Failed("more than one game in the folder").mentionsKeys)
+        assertFalse(GameRead.Failed("").mentionsKeys)
     }
 
     @Test
     fun `a report without fields still reads`() {
-        val info = GameInfoJson.decode("""{"title_id": "0100CCCC00000000"}""")!!
+        val info = report("""{"title_id": "0100CCCC00000000"}""")
         assertEquals("0100CCCC00000000", info.titleId)
         assertEquals("", info.name)
         assertEquals(GameProfileStatus.UNSUPPORTED, info.status)

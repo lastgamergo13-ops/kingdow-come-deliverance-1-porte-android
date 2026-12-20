@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import csrc  # noqa: E402
+from cc_cache import compile_cached  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = ROOT / 'nxnative/dm/android/gfx_vk_pixel_history.h'
@@ -156,7 +157,8 @@ class PixelHistoryTests(unittest.TestCase):
             exe = Path(directory) / 'check.exe'
             source.write_text(text, encoding='utf-8')
             include = ['-I' + str(ROOT/'nxnative/dm/third_party/vulkan-headers/include')] if vulkan else []
-            subprocess.run([cc, '-std=c11', '-O2', *include, str(source), '-lm', '-o', str(exe)], check=True, capture_output=True)
+            build = compile_cached(cc, ['-std=c11', '-O2', *include], source, exe, post=('-lm',))
+            assert build.returncode == 0, build.stderr
             result = subprocess.run([str(exe),directory], check=True, capture_output=True, text=True)
             self.assertIn('PASS', result.stdout)
 

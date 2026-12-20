@@ -36,7 +36,7 @@ class AppNameTest {
 
     @Test
     fun theAppHasOneName() {
-        assertEquals("KCD I", string(res("values/strings.xml"), "app_name"))
+        assertEquals("nx2arm", string(res("values/strings.xml"), "app_name"))
     }
 
     @Test

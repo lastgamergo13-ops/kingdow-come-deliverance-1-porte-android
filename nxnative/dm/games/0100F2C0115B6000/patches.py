@@ -3,6 +3,41 @@
 import struct
 from nso_asm import ADRP, B, NOP, STP_PRE
 
+# Fill (20:9, the companion of DM_DISPLAY_SIZE in hle_oe.c): the game never asks oe for the screen; its handheld draw
+# size and aspect are constants in main. The object built at main+0x1c000a8 packs the floats 1280.0/720.0 and the 16:9
+# ratio; the views are sized from that screen size (main+0xd5c24: screen size x the view's scale x the dynamic-resolution
+# multiplier) and the cameras read the same object's ratio. Width and ratio become the 20:9 screen's (1600.0 at 720
+# height, 2.2222), so the game draws wide and fills the screen with no black bars. Rows verified word for word on this
+# build only (the pack's main.patched.bin, not beside any rewriter site).
+CUTS = {
+  '082ce09b06e33a123cb1e2770f5f9147': [
+    # The draw sizes: every place main packs the width as a float in a register (the paired height movk keeps its value).
+    # The aspect: the one float 16/9 in data and the sites that build it in a register. The display-mode table the game
+    # registers (three readers at main+0x276662c/694/6fc). Words verified against the pack's main.patched.bin and applied
+    # on a device (2026-12-01); they did not change the presented picture — the presented crop's size is computed at run
+    # time (the u16 descriptors of the present pass), so these rows stay until the real source is found (untested fill).
+    (0x10cee28, '199ea8d2', 'd9a2a8d2', 'docked draw width 1920.0f -> 2400.0f (20:9 at 1080 height)'),
+    (0xc54c38, '0a94a8d2', '0a99a8d2', 'handheld draw width 1280.0f -> 1600.0f (20:9 at 720 height)'),
+    (0xe47254, '1994a8d2', '1999a8d2', 'handheld draw width 1280.0f -> 1600.0f'),
+    (0xe997a0, '0894a8d2', '0899a8d2', 'handheld draw width 1280.0f -> 1600.0f'),
+    (0xea6f94, '0994a8d2', '0999a8d2', 'handheld draw width 1280.0f -> 1600.0f'),
+    (0x111ba10, '0894a8d2', '0899a8d2', 'handheld draw width 1280.0f -> 1600.0f'),
+    (0x24023b4, '0894a8d2', '0899a8d2', 'handheld draw width 1280.0f -> 1600.0f'),
+    (0x1c000a8, '0894a8d2', '0899a8d2', 'handheld draw width 1280.0f -> 1600.0f'),
+    (0x37764e8, '398ee33f', 'e4380e40', 'screen aspect float 16:9 -> 20:9'),
+    (0xc8b328, '28c79152', '881c8752', 'screen aspect 16:9 -> 20:9 (ratio float, low half)'),
+    (0xc8b32c, '68fca772', 'c801a872', 'screen aspect 16:9 -> 20:9 (ratio float, high half)'),
+    (0x10bb32c, '28c79152', '881c8752', 'screen aspect 16:9 -> 20:9 (ratio float, low half)'),
+    (0x10bb330, '68fca772', 'c801a872', 'screen aspect 16:9 -> 20:9 (ratio float, high half)'),
+    (0x15ae6fc, '29c79152', '891c8752', 'screen aspect 16:9 -> 20:9 (ratio float, low half)'),
+    (0x15ae700, '69fca772', 'c901a872', 'screen aspect 16:9 -> 20:9 (ratio float, high half)'),
+    (0x1c000b4, '28c79152', '881c8752', 'screen aspect 16:9 -> 20:9 (ratio float, low half)'),
+    (0x1c000b8, '68fca772', 'c801a872', 'screen aspect 16:9 -> 20:9 (ratio float, high half)'),
+    (0x3781524, '80070000', '60090000', 'display mode width 1920 -> 2400 (20:9 at 1080 height)'),
+    (0x378152c, '80070000', '60090000', 'display mode width 1920 -> 2400 (20:9 at 1080 height)'),
+  ],
+}
+
 # Tears of the Kingdom picks a present interval each frame (main+0x2db174: 2 = 30 fps, 3 under load) and steps its game time by 60 / fps (int fps at timing +0x50, read at main+0x2daa54
 # and main+0x3e562c). The stub replaces that logic: int fps = 60 / step, and the float fps (timing +0x24, unused, per masagrator's FPSLocker config for this build, which found the
 # sites) the same, which the consumers read. Until the host has decided a step (the first frames) the step is the measured frame time (timing frame +0xd8, 19.2 MHz

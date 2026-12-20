@@ -29,7 +29,7 @@ static pthread_key_t key_value(unsigned i) {
     default: return g_keygate;
     }
 }
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(DM_TSD_APPLE)
 static void create_keys(void) {
     if (pthread_key_create(&g_key18, NULL) || pthread_key_create(&g_keytls, NULL) ||
         pthread_key_create(&g_keytlr, NULL) || pthread_key_create(&g_keygate, NULL)) die("cannot create the host key");
@@ -43,6 +43,61 @@ static void tsd_check(void) {
     uint64_t off = *(uint64_t *)(g_mod[0].base + g_mod[0].key_page_off + g_mod[0].key_idx[KEY_K18] * 8);
     if (((uint64_t *)(base & ~7ull))[off / 8] != 0x1234) die("TSD layout mismatch");
     pthread_setspecific(g_key18, 0);
+}
+#elif defined(DM_TSD_LINUX)
+// Linux (glibc): the same shape as Android's TLS_SLOT_APP block — every thread that runs guest
+// code owns a replica of the guest's TLS layout, as the loader's initial-exec array
+// __thread dm_slots[512] (static TLS: every pthread has it at tp + a fixed per-process offset,
+// computed at startup). The rewritten sites compute their base as tpidr_el0 + that offset
+// (install_tpbase bakes it into each site's ADDI imm12 at load), and the key page holds plain
+// key*8 offsets — so both the key-mediated slots and the SDK's cached-base fixed-offset slots
+// (e.g. the current-thread record at +104) land in dm_slots, never in glibc's own TCB fields.
+__thread uint64_t dm_slots[512];
+// DM_TRACETLS: log the moment a thread's TLS area (KTLS) or thread-object (KTLR) changes -- the guest's
+// `msr tpidr_el0` rewrites land here, and an area switch the game makes on one platform but not the
+// other is exactly the kind of divergence the boot comparison hunts for
+static int g_tsd_trace = -1;
+void dm_tsd_set_traced(int k, uint64_t v) {
+    if (g_tsd_trace < 0) g_tsd_trace = !!getenv("DM_TRACETLS");
+    int hot = g_tsd_trace && (k == 2 || k == 3);
+    uint64_t oldv = dm_slots[k];
+    dm_slots[k] = v;
+    if (hot && oldv != v) { uint32_t thr_cur_handle(void); LOG("[tls] thr=%#x slot%d %#llx -> %#llx", thr_cur_handle(), k, (unsigned long long)oldv, (unsigned long long)v); }
+}
+uint64_t dm_tsd_get_traced(int k) { return dm_slots[k]; }
+static uint64_t **tp_now(void) { uint64_t **tp; __asm__ volatile("mrs %0, tpidr_el0" : "=r"(tp)); return tp; }
+static unsigned long g_slot_off;
+static void create_keys(void) {
+    uint64_t tp; __asm__ volatile("mrs %0, tpidr_el0" : "=r"(tp));
+    g_slot_off = (unsigned long)((uint8_t *)dm_slots - (uint8_t *)tp);
+    g_key18 = 1; g_keytls = 2; g_keytlr = 3; g_keygate = 4;
+    LOG("guest TLS replica in the loader's IE-TLS array: slot_off=%lu (512 slots), K18=1 KTLS=2 KTLR=3 KGATE=4", g_slot_off);
+}
+// Bake the IE-TLS slot offset into every site's tp base ("mrs xt, tpidr_el0; addi xt, xt, #0"), while
+// the text is still writable: after it, xt = &dm_slots[0] = the replica array, the linux equivalent of
+// android's TLS_SLOT_APP block pointer. The addressing contract the three sides share: a site reaches
+// dm_slots[key] as [tp + slot_off + key*8] (key page), the host's dm_tsd_set/get as dm_slots[key], and
+// tsd_check verifies the same arithmetic through tp.
+static void install_tpbase(module_t *m) {
+    for (unsigned i = 0; i < m->ntpbase; i++) {
+        uint32_t *w = (uint32_t *)(m->base + m->tpbase[i]);
+        if ((*w >> 22) != 0x244 || ((*w >> 10) & 0xFFF)) die("%s: tp base site %u is not a zero-imm addi", m->name, i);
+        *w = (*w & ~0x3FFC00u) | ((unsigned)(g_slot_off & 0xFFF) << 10);
+    }
+    if (m->ntpbase) {
+        uint32_t w = *(uint32_t *)(m->base + m->tpbase[0]);
+        LOG("%s: tp base baked into %u sites (slot_off=%lu); site[0] = %#llx = addi x%d, x%d, #%llu",
+            m->name, m->ntpbase, g_slot_off, (unsigned long long)w, (w >> 0) & 31, (w >> 5) & 31, (unsigned long long)((w >> 10) & 0xFFF));
+    }
+    if (m->ntpbase) __builtin___clear_cache((char *)(m->base + m->tpbase[0]), (char *)(m->base + m->tpbase[m->ntpbase - 1] + 4));
+    LOG("%s: tp base baked into %u sites (slot_off=%lu)", m->name, m->ntpbase, g_slot_off);
+}
+// K slot check: the slot the rewritten code reads (base + key*8, base = tp + slot_off) is the one dm_tsd_set wrote
+static void tsd_check(void) {
+    dm_tsd_set(g_key18, (void *)0x1234);
+    uint64_t off = *(uint64_t *)(g_mod[0].base + g_mod[0].key_page_off + g_mod[0].key_idx[KEY_K18] * 8);
+    if (*(uint64_t *)((uint8_t *)tp_now() + g_slot_off + off) != 0x1234) die("guest thread slot layout mismatch");
+    dm_tsd_set(g_key18, 0);
 }
 #else
 // Android: bionic owns tpidr_el0 (its TLS) and 64-bit tasks read 0 from tpidrro_el0. Each thread that runs guest code gets a block of slots whose address
@@ -195,6 +250,7 @@ static void force_init(void) {
 static void *force_lookup(const char *name) {
     for (unsigned i = 0; i < g_nforce; i++)
         if (!strcmp(g_force[i].name, name)) {
+            if (g_force[i].gate) { const char *e = getenv(g_force[i].gate); if (!e || !strtol(e, NULL, 0)) return NULL; }   // Gated entry, switch off: the module keeps its definition
             if (!g_force_hits[i]++ && g_flag.imports) LOG("force %s  (%s)", name, g_force[i].why);
             void *hlecount_wrap(const char *, const char *, void *); return hlecount_wrap("FORCE", name, g_force[i].fn);   // A counting stub when DM_HLECOUNT is set
         }
@@ -215,7 +271,7 @@ static void read_layout(module_t *m, const char *dir) {
     FILE *f = fopen(path, "r");
     if (!f) die("open %s", path);
     static const char *kn[KEY_N] = {"K18", "KTLS", "KTLR", "KGATE"};
-    char line[256], key[32], target[16] = "apple"; unsigned long v; unsigned seen = 0;   // an output without TARGET predates the Android port: Apple
+    char line[256], key[32], target[16] = "apple"; unsigned long v; unsigned seen = 0, ntb = 0;   // an output without TARGET predates the Android port: Apple
     while (fgets(line, sizeof line, f)) {
         if (!strncmp(line, "# TARGET", 8)) { sscanf(line + 8, "%15s", target); continue; }
         if (sscanf(line, "# %31s %lx", key, &v) != 2) die("%s: the output comes from an old rewriter; rewrite the modules again with dm/tools/patch_nso.py", path);
@@ -229,6 +285,8 @@ static void read_layout(module_t *m, const char *dir) {
         else if (!strcmp(key, "DATA_OFF")) m->data_off = v;
         else if (!strcmp(key, "FPS_STATE_OFF")) m->fps_state_off = v;
         else if (!strcmp(key, "BUILD_ID")) sscanf(line, "# %*s %32s", m->build_id);
+        else if (!strcmp(key, "TPBASE_N")) { m->ntpbase = v; m->tpbase = malloc(sizeof *m->tpbase * (v ? v : 1)); }
+        else if (!strcmp(key, "TPBASE_OFF")) { if (m->tpbase && ntb < m->ntpbase) m->tpbase[ntb++] = (int32_t)v; }   // negative for a FAR module (patch area before the base): keep the sign
         else for (int k = 0; k < KEY_N; k++) {
             size_t n = strlen(kn[k]);
             if (!strncmp(key, "KEY_", 4) && !strncmp(key + 4, kn[k], n) && !strcmp(key + 4 + n, "_IDX")) {
@@ -237,14 +295,19 @@ static void read_layout(module_t *m, const char *dir) {
         }
     }
     fclose(f);
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(DM_TSD_APPLE)
     static const char *const want = "apple";
+#elif defined(DM_TSD_LINUX)
+    static const char *const want = "linux";
 #else
     static const char *const want = "android";
 #endif
     if (strcmp(target, want)) die("%s: the module was rewritten for %s, this host runs on %s: rewrite it with DM_TARGET=%s dm/tools/patch_nso.py", path, target, want, want);
     if (!m->patch_off || m->key_page_off % 0x4000 || m->key_page_size != 0x4000 || seen != (1u << KEY_N) - 1)
         die("%s: the output comes from an old rewriter; rewrite the modules again with dm/tools/patch_nso.py", path);
+#ifdef DM_TSD_LINUX
+    if (!m->ntpbase) die("%s: the output comes from an old rewriter (no TPBASE sites); rewrite the modules again with DM_TARGET=linux dm/tools/patch_nso.py", path);
+#endif
     if (m->patch_off < 0 && (!m->image_size || !m->file_image_len || m->file_image_len % 0x4000 || m->patch_off % 0x4000 || m->key_page_off + m->key_page_size > m->image_size))
         die("%s: patch area before the base, but IMAGE_SIZE / FILE_IMAGE_LEN missing or wrong", path);
 }
@@ -277,7 +340,10 @@ static void install_key_page(module_t *m) {
     if (m->key_page_off + m->key_page_size > m->size) die("%s: key page out of range", m->name);
     uint64_t *page = (uint64_t *)(m->base + m->key_page_off);
     memset(page, 0, m->key_page_size);
-    for (unsigned i = 0; i < KEY_N; i++) page[m->key_idx[i]] = (uint64_t)key_value(i) * 8;
+#ifdef DM_TSD_LINUX
+    install_tpbase(m);   // the text is still writable here
+#endif
+    for (unsigned i = 0; i < KEY_N; i++) page[m->key_idx[i]] = (uint64_t)key_value(i) * 8;   // 偏移 = key*8：key 槽与 SDK 固定偏移槽同落 dm_slots 复刻块
     for (int k = 0; k < KEY_N; k++) if (!page[m->key_idx[k]]) die("%s: key page entry %d is 0 (host key not created) -- the game would read TSD slot 0", m->name, k);
     if (mprotect(m->base + m->key_page_off, m->key_page_size, PROT_READ)) die("%s key page mprotect", m->name);
     if (m->fps_state_off) install_fps_state(m);
@@ -641,6 +707,39 @@ static uint8_t *slurp(const char *path, size_t *n) {
     close(fd); *n = st.st_size; return p;
 }
 
+// DM_CUTS_OFF=<word,...> (start-up): puts the original bytes back for the registered cuts (the module's <name>.cuts.tsv, patch_nso.py) whose reason contains one of the
+// words (case-insensitive), so a game-side patch set tagged in its reasons (the 20:9 patches say "ultrawide") can be switched off without porting again. Only a cut whose
+// new bytes are still in place is reverted; a patch that rewrote the same site is left as it is.
+// Limit: the rewriter ran over the new bytes, not the original ones, so this only suits cuts whose original bytes are plain instructions (mov, ldp, cmp, ldrh, movk ...) or data;
+// an original the rewriter would have changed (svc, system register reads ...) would run untranslated. Check that when you tag a patch set for this key
+static int cut_word(const char *why, const char *list) {
+    for (const char *q = list; *q;) {
+        const char *e = strchr(q, ','); size_t n = e ? (size_t)(e - q) : strlen(q);
+        if (n) for (const char *w = why; *w; w++) if (!strncasecmp(w, q, n)) return 1;
+        q += n + (e != NULL);
+    }
+    return 0;
+}
+static int cut_hex(const char *h, uint8_t *out, size_t n) {
+    for (size_t i = 0; i < n; i++) { unsigned v; if (sscanf(h + 2 * i, "%2x", &v) != 1) return 0; out[i] = (uint8_t)v; }
+    return 1;
+}
+static void revert_cuts(module_t *m, const char *dir) {
+    const char *words = getenv("DM_CUTS_OFF"); if (!words || !*words) return;
+    char path[1024]; snprintf(path, sizeof path, "%s/%s.cuts.tsv", dir, m->name);
+    FILE *f = fopen(path, "r"); if (!f) { LOG("DM_CUTS_OFF=%s: no %s", words, path); return; }
+    char line[4096]; int done = 0, kept = 0;
+    while (fgets(line, sizeof line, f)) {
+        if (line[0] == '#') continue;
+        char *sp = NULL, *off = strtok_r(line, "\t", &sp), *ob = strtok_r(NULL, "\t", &sp), *nb = strtok_r(NULL, "\t", &sp), *why = strtok_r(NULL, "\r\n", &sp);
+        if (!off || !ob || !nb || !why || !cut_word(why, words)) continue;
+        size_t n = strlen(ob) / 2; uint64_t o = strtoull(off, NULL, 16); uint8_t a[64], b[64];
+        if (!n || n > sizeof a || strlen(nb) != 2 * n || o > m->size || n > m->size - o || !cut_hex(ob, a, n) || !cut_hex(nb, b, n) || memcmp(m->base + o, b, n)) { LOG("[RED] %s: cut %s (%s) not reverted", m->name, off, why); kept++; continue; }
+        memcpy(m->base + o, a, n); done++;
+    }
+    fclose(f); LOG("%s: DM_CUTS_OFF=%s: %d cut(s) reverted%s", m->name, words, done, kept ? " (some kept: see [RED])" : "");
+}
+
 // Seal the code area immediately after copying into anonymous pages (16 KB pages): [0, text_end) and the patch area are read-only+execute, and from then on any write to the code area crashes on the spot;
 // what lies between (ro and data on the same page can only go together) is writable
 
@@ -648,7 +747,7 @@ static uint8_t *slurp(const char *path, size_t *n) {
 // Awakening's main reads a byte of table[0xFFFF] (88-byte records, an index of -1 for "none") from its camera's constructor at the first frame, 4.2 MB past the end
 // of the image. Where that lands is whatever the allocator put there: inside a big heap block it read garbage and went on, in a gap it faulted (SIGSEGV at main+0x1c180,
 // about half of the launches, as the addresses are random). The slack holds the read to zeros. It is address space only (zero pages cost nothing until touched)
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(DM_TSD_LINUX)
 #define MODULE_SLACK (16ull << 20)
 static void module_slack(module_t *m) { if (mprotect(m->base + m->size, MODULE_SLACK, PROT_READ)) die("%s mprotect slack", m->name); }
 #else
@@ -658,6 +757,7 @@ static void module_slack(module_t *m) { (void)m; }
 
 static void map_image(module_t *m, const char *dir) {
     char path[1024]; snprintf(path, sizeof path, "%s/%s.patched.bin", dir, m->name);
+    LOG("module %s loads from %s", m->name, path);
     size_t sz; uint8_t *raw = slurp(path, &sz);
     if (m->patch_off < 0) {
         // Patch area before the base: file = the first part of the image (text + ro + data) + patch area; bss and the key page are anonymous zero pages. The gap from the patch area's end to the base is left inaccessible (PROT_NONE)
@@ -668,7 +768,7 @@ static void map_image(module_t *m, const char *dir) {
         uint8_t *a = mmap(NULL, pre + m->size + MODULE_SLACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
         if (a == MAP_FAILED) die("%s mmap %#llx", m->name, (unsigned long long)(pre + m->size));
         m->base = a + pre; module_slack(m);
-        memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - fl); free(raw); install_key_page(m);
+        memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - fl); free(raw); revert_cuts(m, dir); install_key_page(m);
         uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
         if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
         if (mprotect(a, m->patch_len, PROT_READ | PROT_EXEC)) die("%s mprotect patch", m->name);
@@ -679,7 +779,7 @@ static void map_image(module_t *m, const char *dir) {
     m->base = mmap(NULL, m->size + MODULE_SLACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (m->base == MAP_FAILED) die("%s mmap", m->name);
     module_slack(m);
-    memcpy(m->base, raw, sz); free(raw); install_key_page(m);
+    memcpy(m->base, raw, sz); free(raw); revert_cuts(m, dir); install_key_page(m);
     uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
     if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
     m->code_end = rx;   // the sealed code area: a cheat that writes there needs the host's help (the write bit, the instruction cache)

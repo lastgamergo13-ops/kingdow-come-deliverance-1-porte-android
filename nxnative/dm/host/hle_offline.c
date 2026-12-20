@@ -2,6 +2,18 @@
 // Only entry points that go to a service are hooked; library functions that only read and write the game's own buffers (prepo Add / Array / Struct, err ErrorResultVariant, friends getters, socket byte-order conversion) keep running in the SDK.
 // Return convention as in hle_friends.c: Result returns RES_FAIL ("saved / submitted" kinds return RES_OK so the game does not retry); bool returns false; events get a bound SystemEvent that never fires.
 #include "hle.h"
+#include <stdarg.h>
+
+// ---------- diag: the game's own log (nn::diag::detail::LogImpl, behind NN_LOG and engine report printers such as Alchemy's igReportPrint, Crash Team Racing Nitro-Fueled
+// main+0x17fc6dc). A release SDK prints nothing; DM_GUESTLOG=1 copies each line into the host's log, prefixed [guest]. Called on the guest's stack: a small per-thread buffer ----------
+HLE_FORCE("_ZN2nn4diag6detail7LogImplERKNS0_11LogMetaDataEPKcz", "the game's debug log: copied to the host log with DM_GUESTLOG=1, otherwise dropped as in a release SDK",
+          void, h_diag_Log, const void *meta, const char *fmt, ...) {
+    (void)meta; static int on = -1; if (on < 0) { const char *e = getenv("DM_GUESTLOG"); on = e && *e == '1'; }
+    if (!on || !fmt) return;
+    static __thread char buf[512]; va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
+    size_t n = strlen(buf); while (n && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) buf[--n] = 0;
+    if (n) LOG("[guest] %s", buf);
+}
 
 
 // ---------- prepo: telemetry reports. Saving / submitting all report success; nothing is sent ----------
@@ -69,7 +81,10 @@ HLE_FORCE("_ZN2nn3ngc15ProfanityFilter19CheckProfanityWordsEPjjPPKDsm", "profani
 
 // ---------- err: error display applet. Only logged, no UI is shown ----------
 HLE_FORCE("_ZN2nn3err9ShowErrorENS0_9ErrorCodeE", "error display applet; the host only logs it", void, h_err_ShowCode, uint64_t code) { LOG("game asks to show an error: %04u-%04u", (unsigned)(code & 0xffffffff), (unsigned)(code >> 32)); }
-HLE_FORCE("_ZN2nn3err9ShowErrorERKNS0_18ErrorResultVariantE", "error display applet; the host only logs it", void, h_err_ShowVar, const void *v) { (void)v; LOG("game asks to show an error (ErrorResultVariant)"); }
+// The variant's 16 bytes and the call site are logged: a game that shows an error at boot and then quits (BlazBlue Centralfiction) is found by them
+HLE_FORCE("_ZN2nn3err9ShowErrorERKNS0_18ErrorResultVariantE", "error display applet; the host only logs it", void, h_err_ShowVar, const void *v) {
+    void *lr = __builtin_return_address(0); module_t *m = module_of(lr); const uint32_t *w = v;
+    LOG("game asks to show an error (ErrorResultVariant %08x %08x %08x %08x, call site %s+%#llx)", w[0], w[1], w[2], w[3], m ? m->name : "host", m ? (unsigned long long)((uint8_t *)lr - m->base) : 0ULL); }
 HLE_FORCE("_ZN2nn3err40ShowUnacceptableAddOnContentVersionErrorEv", "add-on content version mismatch error applet; the host only logs it", void, h_err_AocVer, void) { LOG("game asks to show an error: add-on content version mismatch"); }
 HLE_FORCE("_ZN2nn3err39ShowUnacceptableApplicationVersionErrorEv", "game version mismatch error applet; the host only logs it", void, h_err_AppVer, void) { LOG("game asks to show an error: game version mismatch"); }
 // Pokémon Legends: Z-A (SDK 19): the application's own error screen (an error code number and two messages in the argument) goes through the error applet as well

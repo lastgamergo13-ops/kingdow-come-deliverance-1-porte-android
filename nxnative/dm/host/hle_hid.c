@@ -29,7 +29,12 @@ _Static_assert(sizeof(NpadState) == 0x28, "NpadState");
 // Front-end publishing: the keyboard / touch path (dm_input_set) and player 1's physical controller path (dm_pad_set) are ORed; each further player has a controller path of its own
 // (dm_pad_set_player). Press edges are latched until the game's next read so short presses are not lost
 static _Atomic uint64_t g_btn, g_axes, g_latch, g_pad_btn[DM_PLAYERS], g_pad_axes[DM_PLAYERS], g_pad_latch[DM_PLAYERS];
-static _Atomic int64_t g_sampling = 1 << 16;   // starts high so the history entries below the newest keep positive sampling numbers
+static _Atomic int64_t g_sampling = 1 << 16;
+#ifdef DM_LINUX
+static _Atomic unsigned long g_obs_hid_reads;                          // all npad state fills
+static _Atomic unsigned long g_obs_hid_reads_id[8];                    // per npad id (No1..No8 = 0..7, Handheld = 0x20 & 7)
+static _Atomic unsigned long g_obs_hid_buttons_id[8];                  // the buttons that id's newest fill carried
+#endif   // starts high so the history entries below the newest keep positive sampling numbers
 static uint64_t pack(int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
     return (uint64_t)(uint16_t)lx | (uint64_t)(uint16_t)ly << 16 | (uint64_t)(uint16_t)rx << 32 | (uint64_t)(uint16_t)ry << 48;
 }
@@ -57,6 +62,11 @@ void dm_pad_set_player(int p, uint64_t buttons, int32_t lx, int32_t ly, int32_t 
 }
 void dm_pad_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) { dm_pad_set_player(0, buttons, lx, ly, rx, ry); }
 uint64_t dm_input_samples(void) { return (uint64_t)atomic_load(&g_sampling); }
+#ifdef DM_LINUX
+unsigned long dm_obs_hid_reads(void) { return (unsigned long)atomic_load(&g_obs_hid_reads); }
+unsigned long dm_obs_hid_reads_id(unsigned long id) { return (unsigned long)atomic_load(&g_obs_hid_reads_id[id & 7]); }
+unsigned long dm_obs_hid_buttons_id(unsigned long id) { return (unsigned long)atomic_load(&g_obs_hid_buttons_id[id & 7]); }
+#endif
 // DM_KEYS scripted input (for tests): "seconds:key[+key][~hold seconds][*count/interval seconds],...", e.g. "8:A,12:A,15:Down~0.5,16:A+B,40:A*80/2" (A every 2 s from 40 s on, 80 times). Key names A B X Y LS RS L R ZL ZR (plus the sticks LLeft LUp LRight LDown and RLeft RUp RRight RDown) Plus Minus Left Up Right Down, left stick LLeft LUp LRight LDown,
 //   T<x>x<y> = a touch at normalized picture coordinates (origin top left) for the hold time, and Shake = the controller shaken for the hold time (at least one whole shake);
 //   held 0.15 s by default, at most 1024 steps (counted after repeats are expanded). Goes through player 1's controller path (dm_pad_set), ORed with keyboard / touch, neither overrides the other. Times are counted from host start.
@@ -183,7 +193,7 @@ static void *ctl_main(void *arg) {
             }
         }
         if (f) fclose(f);
-        usleep(100000);
+        usleep(dm_thread_in_background() ? 1000000 : 100000);   // (once a second in the Android app's background: each look opens a file on shared storage)
     }
     return NULL;
 }
@@ -257,10 +267,6 @@ void dm_pad_players(uint32_t mask) {
     note_merged();
 }
 
-#ifdef DM_ANDROID
-int qa_input_replay_sample(uint64_t *buttons, int32_t axes[4]) __attribute__((weak));
-#endif
-
 static void fill(NpadState *s, uint32_t id, uint32_t style) {
     memset(s, 0, sizeof *s);
     s->sampling = atomic_fetch_add(&g_sampling, 1) + 1;
@@ -269,16 +275,10 @@ static void fill(NpadState *s, uint32_t id, uint32_t style) {
     // Player 1: the keyboard / touch path, its controller path and those of the players merged into it; another player: its own controller path
     uint32_t src = pl ? 1u << pl : 1u | merged_players();
     uint64_t b = 0; int32_t a[4] = {0};
-    int replaying = 0;
-#ifdef DM_ANDROID
-    if (!pl && qa_input_replay_sample && qa_input_replay_sample(&b, a)) replaying = 1;
-#endif
-    if (!replaying) {
-        if (!pl) { b = atomic_load(&g_btn) | atomic_exchange(&g_latch, 0); uint64_t k = atomic_load(&g_axes); for (int i = 0; i < 4; i++) a[i] = ax(k, i); }
-        for (int p = 0; p < DM_PLAYERS; p++) if (src >> p & 1) {
-            b |= atomic_load(&g_pad_btn[p]) | atomic_exchange(&g_pad_latch[p], 0);
-            uint64_t v = atomic_load(&g_pad_axes[p]); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(v, i));
-        }
+    if (!pl) { b = atomic_load(&g_btn) | atomic_exchange(&g_latch, 0); uint64_t k = atomic_load(&g_axes); for (int i = 0; i < 4; i++) a[i] = ax(k, i); }
+    for (int p = 0; p < DM_PLAYERS; p++) if (src >> p & 1) {
+        b |= atomic_load(&g_pad_btn[p]) | atomic_exchange(&g_pad_latch[p], 0);
+        uint64_t v = atomic_load(&g_pad_axes[p]); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(v, i));
     }
     s->lx = a[0]; s->ly = a[1]; s->rx = a[2]; s->ry = a[3];
     b &= 0xffffull;
@@ -292,37 +292,13 @@ static void fill(NpadState *s, uint32_t id, uint32_t style) {
     if (s->ry < -STICK_THRESH) b |= 1u << 23;
     s->buttons = b;
     s->attributes = ATTR_CONNECTED | (id == NPAD_HANDHELD ? ATTR_WIRED | ATTR_LEFT_CONN | ATTR_LEFT_WIRED | ATTR_RIGHT_CONN | ATTR_RIGHT_WIRED : ATTR_LEFT_CONN | ATTR_RIGHT_CONN);
-}
-// The keys held now, for the cheat VM's key-press conditionals (hle_cheats.c opcodes 8 and C4): the buttons of every
-// input source ORed (the keyboard / touch path and the controllers), in the nn::hid::NpadButton bit order, and the sticks'
-// directions on 16..23 as the game sees them. The press latch is not touched: a cheat must not swallow a press from the game
-uint64_t dm_cheats_keys(void) {
-    uint64_t b = 0; int32_t a[4] = {0};
-    b |= atomic_load(&g_btn);
-    uint64_t k = atomic_load(&g_axes); for (int i = 0; i < 4; i++) a[i] = ax(k, i);
-    for (int p = 0; p < DM_PLAYERS; p++) {
-        b |= atomic_load(&g_pad_btn[p]);
-        uint64_t v = atomic_load(&g_pad_axes[p]); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(v, i));
-    }
-    b &= 0xffffull;
-    if (a[0] < -STICK_THRESH) b |= 1u << 16;
-    if (a[1] > STICK_THRESH) b |= 1u << 17;
-    if (a[0] > STICK_THRESH) b |= 1u << 18;
-    if (a[1] < -STICK_THRESH) b |= 1u << 19;
-    if (a[2] < -STICK_THRESH) b |= 1u << 20;
-    if (a[3] > STICK_THRESH) b |= 1u << 21;
-    if (a[2] > STICK_THRESH) b |= 1u << 22;
-    if (a[3] < -STICK_THRESH) b |= 1u << 23;
-    return b;
-}
-
-void dm_hid_player1_state(uint64_t *out_btn, int32_t axes[4]) {
-    uint64_t b = atomic_load(&g_btn) | atomic_load(&g_pad_btn[0]);
-    int32_t a[4] = {0};
-    uint64_t k = atomic_load(&g_axes); for (int i = 0; i < 4; i++) a[i] = ax(k, i);
-    uint64_t v = atomic_load(&g_pad_axes[0]); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(v, i));
-    if (out_btn) *out_btn = b & 0xffffull;
-    if (axes) for (int i = 0; i < 4; i++) axes[i] = a[i];
+#ifdef DM_LINUX
+    // DM_OBSERVE=1 (linux/observe.c): what the game's reads of the Handheld npad actually see — the injected buttons end up here
+    // or nowhere
+    unsigned uid = (unsigned)id < 8u ? (unsigned)id : ((unsigned)id == 0x20u ? 7u : 8u);   // Handheld folds into slot 7
+    atomic_fetch_add(&g_obs_hid_reads, 1);
+    if (uid < 8u) { atomic_fetch_add(&g_obs_hid_reads_id[uid], 1); atomic_store(&g_obs_hid_buttons_id[uid], (unsigned long)b); }
+#endif
 }
 
 // GetNpadStates(out, n, id): newest first, n entries: the current state repeated with consecutive sampling numbers. The host keeps no history, but on hardware the
@@ -647,12 +623,23 @@ static void touch_read(void *s, int n) {
     if (touch_on()) { touch_fill_n(s, n, now_ns()); return; }
     int64_t *p = s; p[0] = atomic_fetch_add(&g_sampling, 1) + 1; ((int32_t *)s)[2] = 0; ((int32_t *)s)[3] = 0;
 }
+// DM_TOUCH_STATES=<k> (a profile env, 1-16): a cap on how many entries GetTouchScreenStates hands back (newest first); unset = every entry asked for, at most 16
+// (hle_touch.c touch_history: the last 16 reads, as hid's ring does on a console). Brotato reads all 16 entries whatever the count returned and spun on the stale
+// stack bytes past entry 0 (black screen, sound on), so every entry asked for is filled now. Okami HD's touch reader (main 0x747c) tracks one finger and, every
+// frame after the press, drops it for good (until all fingers lift) unless more than 8 of the newest history entries hold that finger: its profile sets
+// DM_TOUCH_STATES=16, and a held finger fills the history over the reads, as it does on the Switch (the panel samples far faster than a frame)
+static int touch_states_k(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_TOUCH_STATES"); int k = e ? atoi(e) : 0; v = k < 0 ? 0 : k > 16 ? 16 : k; } return v; }
+int touch_history(void *s, int N, int n, void (*read)(void *, int));   // hle_touch.c: the last 16 reads, newest first
+static int touch_states_read(void *s, int max, int n) {
+    int k = touch_states_k(); if (k && k < n) n = k;
+    return touch_history(s, max, n, touch_read);
+}
 HLE_FORCE("_ZN2nn3hid21InitializeTouchScreenEv", "connect to the hid touch screen; the host takes touch points from the front end", void, h_hid_InitTouch, void) {}
 // SDK 18 overload with two ints (Super Mario Galaxy); the SDK's own one opens the hid service and aborts in sm::Initialize
 HLE_FORCE("_ZN2nn3hid21InitializeTouchScreenEii", "connect to the hid touch screen (SDK 18 two-argument version); the host takes touch points from the front end", void, h_hid_InitTouch2, int a, int b) { (void)a; (void)b; }
 #define TOUCH(N) \
     HLE_FORCE("_ZN2nn3hid19GetTouchScreenStateILm" #N "EEEvPNS0_16TouchScreenStateIXT_EEE", "touch screen current state (touch points only in handheld mode)", void, h_hid_Touch1_##N, void *s) { touch_read(s, N); } \
-    HLE_FORCE("_ZN2nn3hid20GetTouchScreenStatesILm" #N "EEEiPNS0_16TouchScreenStateIXT_EEEi", "touch screen states: 1 entry (touch points only in handheld mode)", int, h_hid_TouchN_##N, void *s, int n) { if (n <= 0) return 0; touch_read(s, N); return 1; }
+    HLE_FORCE("_ZN2nn3hid20GetTouchScreenStatesILm" #N "EEEiPNS0_16TouchScreenStateIXT_EEEi", "touch screen states: every entry asked for, newest first (touch points only in handheld mode)", int, h_hid_TouchN_##N, void *s, int n) { if (n <= 0) return 0; return touch_states_read(s, N, n); }
 TOUCH(1) TOUCH(2) TOUCH(3) TOUCH(4) TOUCH(5) TOUCH(6) TOUCH(7) TOUCH(8) TOUCH(9) TOUCH(10) TOUCH(11) TOUCH(12) TOUCH(13) TOUCH(14) TOUCH(15) TOUCH(16)
 // Gestures: recognized from the same touch points (hle_touch.c gesture_fill), so only in handheld mode too
 int gesture_fill(void *out, int n, uint64_t now_ns);

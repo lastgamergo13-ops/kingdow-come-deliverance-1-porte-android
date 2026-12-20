@@ -61,8 +61,20 @@ object AgentRecommendations {
             "https://www.bigmodel.cn/invite?icode=wJ2z%2BeJ7O%2FOl4%2FcpYI9%2F82czbXFgPRGIalpycrEwJ28%3D",
         ),
         AgentRecommendation(
-            "qiniu",
-            "https://s.qiniu.com/bYZZj2",
+            "modelgo",
+            "https://console.modelgo.ai/signup?aff=BDLA9J2N",
+        ),
+        AgentRecommendation(
+            "quickrouter",
+            "https://api.quickrouter.ai/register?aff=fSNN",
+        ),
+        AgentRecommendation(
+            "teamorouter",
+            "https://teamorouter.com/?i=c500508679",
+        ),
+        AgentRecommendation(
+            "pateway",
+            "https://pateway.ai/?aff=NSQJWHHG",
         ),
     )
 }

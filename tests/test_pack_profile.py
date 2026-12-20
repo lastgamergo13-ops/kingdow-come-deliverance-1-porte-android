@@ -89,51 +89,55 @@ class PackProfileTest(unittest.TestCase):
         # 顺序：包内(读不懂→None)、工作区三份(不存在→None)、导入层(可读→指纹)
         fingerprints = [None, None, None, None, 'abc123']
         with patch.object(ru, 'profile_fingerprint', side_effect=fingerprints):
-            candidate, fingerprint, found = ru.find_profile(self.pack, self.tid, expected='abc123')
+            candidate, found = ru.find_profile(self.pack, self.tid)
         self.assertEqual(candidate, layer)
-        self.assertEqual(fingerprint, 'abc123')
         self.assertTrue(found)
 
-    def test_the_drift_path_uses_the_imported_profile_the_re_port_would_use(self):
-        """档案漂移时重建用导入层的那份：完整重移植用的也是它（它把导入的档案拷进 dm/games）。
+    def test_build_args_on_the_launcher_line(self):
+        """启动器线（NX2A_HOST_OS=linux）：重建构建的是 pack 自己的 Linux ELF —
+        与完整移植的 host() 同一条 build.py 命令（linux_host_args），无 NDK、无 loader hooks。"""
+        from porter import runtime_update as ru
+        from porter import phone_port
+        self._env['NX2A_HOST_OS'] = os.environ.get('NX2A_HOST_OS')
+        os.environ['NX2A_HOST_OS'] = 'linux'
+        args = ru.build_args(self.tid, Path('/out/host'), 4)
+        self.assertEqual(args, phone_port.linux_host_args(self.tid, Path('/out/host'), 4))
+        self.assertNotIn('--ndk', args)
+        self.assertNotIn('--play', args)
+        self.assertNotIn('--adrenotools', args)
+        self.assertEqual(args[args.index('--os') + 1], 'linux')
+        self.assertEqual(args[args.index('--gfx') + 1], 'vk')
+        self.assertIn('--exe', args)
+        self.assertIn('--release', args)
 
-        包里那份是上一次重建用过的快照，可能已经旧了：档案改了而包里那份没跟着改时，
-        重建出来的运行库就少了那份改动（OCTOPATH TRAVELER II 的区域上限 game_args 就在 game.tsv 里，
-        少了它游戏在 nninitStartup 里要 62 GB 的引擎区域，手机的别名区域给不了）。"""
+    def test_build_args_on_the_app_line(self):
+        """手机 App 线：与从前完全一致 — NDK 的 --play、release、需要时 --adrenotools。"""
+        from porter import runtime_update as ru
+        from porter import toolchain
+        if 'NX2A_HOST_OS' not in self._env:
+            self._env['NX2A_HOST_OS'] = os.environ.get('NX2A_HOST_OS')
+        os.environ.pop('NX2A_HOST_OS', None)
+        with patch.object(toolchain, 'find_ndk', return_value=(Path('/ndk'), None)):
+            args = ru.build_args(self.tid, Path('/out/host'), 4)
+        self.assertEqual(Path(args[args.index('--ndk') + 1]), Path('/ndk'))
+        self.assertIn('--play', args)
+        self.assertIn('--release', args)
+
+    def test_the_first_usable_candidate_wins(self):
+        """没有指纹比对（dc3963f7 起）：包内那份可读就用它，哪怕导入层另有一份。
+
+        包带着它构建时用的档案（embed_profile），那份就是真相；玩家改了导入层档案想生效，
+        走的是完整重移植（它把导入的档案拷进 dm/games 并重新 embed），不是重建。"""
         from porter import runtime_update as ru
         pack_copy = self.pack / 'profile' / self.tid
         pack_copy.mkdir(parents=True)
-        (pack_copy / 'game.tsv').write_text('stale', encoding='utf-8')
+        (pack_copy / 'game.tsv').write_text('pack', encoding='utf-8')
         layer = Path(os.environ['NX2A_HOME']) / 'profiles' / self.tid
         layer.mkdir(parents=True)
-        # 包内、工作区三份、导入层都有可读的档案，谁都不是包里记着的那份指纹
-        def fingerprint(directory):
-            if Path(directory) == layer: return 'layer'
-            if Path(directory) == pack_copy: return 'pack'
-            return 'workspace'
-        with patch.object(ru, 'profile_fingerprint', side_effect=fingerprint):
-            candidate, fingerprint_found, found = ru.find_profile(self.pack, self.tid, expected='other',
-                                                                   allow_drift=True)
-        self.assertEqual(candidate, layer)
-        self.assertEqual(fingerprint_found, 'layer')
-        self.assertTrue(found)
-
-    def test_the_drift_path_falls_back_to_the_first_candidate_without_an_imported_profile(self):
-        from porter import runtime_update as ru
-        pack_copy = self.pack / 'profile' / self.tid
-        pack_copy.mkdir(parents=True)
-        (pack_copy / 'game.tsv').write_text('stale', encoding='utf-8')
-        layer = Path(os.environ['NX2A_HOME']) / 'profiles' / self.tid
-        # 导入层没有这份档案（玩家没导入过）：包里那份就是现在唯一的一份
-        def fingerprint(directory):
-            if Path(directory) == layer: return None
-            if Path(directory) == pack_copy: return 'pack'
-            return 'workspace'
-        with patch.object(ru, 'profile_fingerprint', side_effect=fingerprint):
-            candidate, fingerprint_found, found = ru.find_profile(self.pack, self.tid, expected='other',
-                                                                   allow_drift=True)
+        (layer / 'game.tsv').write_text('layer', encoding='utf-8')
+        with patch.object(ru, 'profile_fingerprint', side_effect=lambda d: 'ok' if Path(d) in (pack_copy, layer) else None):
+            candidate, found = ru.find_profile(self.pack, self.tid)
         self.assertEqual(candidate, pack_copy)
-        self.assertEqual(fingerprint_found, 'pack')
         self.assertTrue(found)
 
 

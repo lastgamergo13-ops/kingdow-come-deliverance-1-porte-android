@@ -19,7 +19,7 @@ import java.net.URL
  */
 object UpdateChecker {
 
-    private const val UA = "nx2android"
+    private const val UA = "nx2arm"
 
     /** The feed of a repository is a few tens of kilobytes; more than this is not read */
     private const val MAX_BODY = 4 shl 20

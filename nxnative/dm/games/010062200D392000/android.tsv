@@ -1,0 +1,12 @@
+# Dr Kawashima's Brain Training for Nintendo Switch (Korea) on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# NintendoWare Bezel Engine on SDK 9.4.0, base game 1.0.0 (the Korean release; Korean and Chinese only). What it needed: nn::notification::GetNotificationSystemEvent
+# served by the host (the SDK wrapper walks the IApplicationFunctions proxy the no-op oe::Initialize never creates, and dereferenced null at boot:
+# nnMain+0x148 → main+0xaf090 → sdk+0x28eeb0, x0=0; hle_oe.c now answers with the notification queue event).
+# Tested 2026-12-04 on the Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16): the boot and the main menu at 40 fps (adaptive), no red
+# log line beyond the known nvdrv and conditional-rendering ones. Not yet seen: a training, the alarm settings (the nn::notification alarm family the game
+# imports is still unhooked).
+status	boots
+tested	v0 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.t010062200d392000
+orientation	landscape
+graphics	nvn

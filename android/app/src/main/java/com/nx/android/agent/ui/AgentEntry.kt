@@ -63,8 +63,8 @@ fun AgentEntry(onClick: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 /**
- * The assistant's edge badge: a slim tab hugging the right edge of the game screen. Tap it and
- * the drawer slides out of that edge.
+ * The assistant's edge badge: a slim tab hugging the left edge of the game screen. Tap it and
+ * the drawer slides out (it still comes in from the right edge).
  *
  * It is a badge, not a ball: the game screen belongs to the game, so the way in stays out of the
  * way — a thin strip against the edge, smaller than the home page's floating button, and out of
@@ -76,7 +76,7 @@ fun AgentEdgeBadge(onClick: () -> Unit, modifier: Modifier = Modifier) {
         modifier
             .width(26.dp)
             .height(58.dp)
-            .clip(RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp))
+            .clip(RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp))
             .background(Color(0xD91A1C20))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,

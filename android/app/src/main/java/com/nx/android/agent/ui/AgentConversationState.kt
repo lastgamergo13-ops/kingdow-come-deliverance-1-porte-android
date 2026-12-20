@@ -74,6 +74,12 @@ data class AgentUiState(
     /** 主会话的累计用量：引擎那本账上的数（面板上那一栏）。 */
     val sessionUsage: AgentTokenUsage = AgentTokenUsage(),
 
+    /** 一笔手动压缩在途：用量面板的按钮显示进行中。 */
+    val compacting: Boolean = false,
+
+    /** 上一笔手动压缩失败了：用量面板把这句话显示出来（会话没动）。 */
+    val compactFailed: Boolean = false,
+
     /** 这一局派生过的子 Agent 合计花了多少（各次运行自己的用量加起来）。 */
     val subagentUsage: AgentTokenUsage = AgentTokenUsage(),
 
@@ -163,6 +169,12 @@ class AgentConversationState @Inject constructor(
     @Volatile private var piRunning = false
     @Volatile private var piResult: String? = null
     @Volatile private var subagents: List<AgentSubagent> = emptyList()
+
+    /** 一笔手动压缩在途。 */
+    @Volatile private var compacting = false
+
+    /** 上一笔手动压缩失败了。 */
+    @Volatile private var compactFailed = false
 
     /** 哪次调用派出了哪一次运行（卡片与清单都要靠它对上） */
     @Volatile private var subagentRuns: Map<String, AgentSubagent> = emptyMap()
@@ -259,6 +271,8 @@ class AgentConversationState @Inject constructor(
             usageTokens = usageTokens,
             usageWindow = usageWindow,
             sessionUsage = sessionUsage,
+            compacting = compacting,
+            compactFailed = compactFailed,
             // 子代理那半是各次运行自己的用量加起来：数都是引擎写的，App 只做加法
             subagentUsage = subagents.fold(AgentTokenUsage()) { acc, run -> acc + run.usage },
             profiles = profiles,
@@ -405,6 +419,30 @@ class AgentConversationState @Inject constructor(
         scope.launch {
             val usage = withContext(Dispatchers.IO) { chat.usage() }
             sessionUsage = usage
+            publish()
+        }
+    }
+
+    /**
+     * 立刻压缩主会话的上下文：引擎把旧轮次摘要成一条，占用当场降下来。
+     *
+     * 压缩是引擎真跑一轮摘要（几十秒），按钮那边显示进行中；成了重读历史——摘要进了
+     * 会话（一张摘要卡片），环上的数也跟着落下去。败了会话没动，面板上留一句话。
+     */
+    fun compact() {
+        if (conversation.running || compacting) return
+        compacting = true
+        compactFailed = false
+        publish()
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { chat.compact() }
+            compacting = false
+            compactFailed = result.isFailure
+            if (result.isSuccess) {
+                // 摘要进了会话：重读历史，摘要卡片与占用都是新的
+                historyLoaded = false
+                load(prefer = null)
+            }
             publish()
         }
     }

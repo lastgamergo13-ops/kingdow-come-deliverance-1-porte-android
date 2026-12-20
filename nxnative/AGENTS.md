@@ -1,8 +1,10 @@
 # Notes for agents
 
-> **Fork note (nx2androidX).** This file, and the docs under `nxnative/`, describe the upstream
-> engine's Apple/iOS route (iPhone, Metal, unsigned IPAs). This checkout is the nx2androidX fork:
-> the product is the **Android app** (the runtime is in `dm/android/`, the app in `../../android/`),
+> **Fork note (nx2Arm).** This file, and the docs under `nxnative/`, describe the upstream
+> engine's Apple/iOS route (iPhone, Metal, unsigned IPAs). This checkout is the nx2Arm fork:
+> the product is the **Android app** (the runtime is in `dm/android/`, the app in `../../android/`;
+> the fork also has its own ARM Linux line — the runtime front end `dm/linux/`, the launcher at
+> `../../launcher/` — documented by the repository root's `AGENTS.md` and `launcher/SPEC.md`),
 > and iOS is upstream heritage that this fork does not develop. For this fork's scope, build
 > (APK), run and release rules, see the repository root's `AGENTS.md`. Read on for the engine's
 > game-profile mechanics, which apply here too.
@@ -22,4 +24,4 @@
 
   The translator is `dm/gfx/tools/dmsh_xlate_bin`, which matches `dmsh_chain.lock`; a fresh `dotnet publish` does not.
 - iOS builds are unsigned IPAs that the user sideloads and tests; diagnostics come back as the app's `Documents/log.txt`. Do not sign or install builds on the user's devices.
-- Commit only when asked, as the checkout's own git identity (zfitness <zfitcode@163.com>): `git commit`, no `-c user.name` override — the identity of the person you work for, never another person's name or email (this fork is nx2androidX, a separate fork of seedds/nxnative by way of nx2android). Commit headers follow Conventional Commits (`.githooks/commit_msg.py`).
+- Commit only when asked, as the checkout's own git identity (zfitness <zfitcode@163.com>): `git commit`, no `-c user.name` override — the identity of the person you work for, never another person's name or email (this fork is nx2Arm, a separate fork of seedds/nxnative by way of nx2android). Commit headers follow Conventional Commits (`.githooks/commit_msg.py`).

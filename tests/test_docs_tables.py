@@ -4,7 +4,7 @@ import re, subprocess, sys, unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-READMES = ('README.zh.md',)
+READMES = ('README.md', 'README.zh.md')
 
 
 class DocsTables(unittest.TestCase):
@@ -32,15 +32,17 @@ class DocsTables(unittest.TestCase):
         for name in READMES:
             text = (REPO / name).read_text(encoding='utf-8')
             self.assertEqual(gen_tables.readme_gaps(text, values), [], name)
-            for slot, value in values.items():
+            for slot in gen_tables.REQUIRED_SLOTS:
                 m = re.search(rf'<!-- count:{slot} -->(.*?)<!-- /count -->', text, re.S)
                 self.assertIsNotNone(m, f'{name}: the count:{slot} slot')
-                self.assertEqual(m.group(1), value, f'{name}: the count:{slot} slot')
+                self.assertEqual(m.group(1), values[slot], f'{name}: the count:{slot} slot')
+            for slot, value in values.items():
+                m = re.search(rf'<!-- count:{slot} -->(.*?)<!-- /count -->', text, re.S)
+                if m: self.assertEqual(m.group(1), value, f'{name}: the count:{slot} slot')
 
     def test_a_page_without_the_slots_is_a_gap(self):
         sys.path.insert(0, str(REPO / 'docs')); import gen_tables
         gaps = gen_tables.readme_gaps('a page with nothing in it', gen_tables.counts())
-        self.assertIn('the games table markers', gaps)
         self.assertIn('the count:ported slot', gaps)
 
 

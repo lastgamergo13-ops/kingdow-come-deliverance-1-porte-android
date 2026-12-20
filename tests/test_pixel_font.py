@@ -2,10 +2,13 @@
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests'))
+from cc_cache import compile_cached
 DM = ROOT / 'nxnative/dm'
 PACK = DM / 'third_party/fusion-pixel-font/fusion-pixel-12px-proportional-zh_tw.nxpf'
 
@@ -54,7 +57,8 @@ class PixelFont(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             c, exe = Path(t) / 'h.c', Path(t) / 'h'
             c.write_text(HARNESS)
-            subprocess.run([cc, '-std=c11', '-Wall', '-Werror', f'-I{DM / "android"}', str(c), '-o', str(exe)], check=True)
+            build = compile_cached(cc, ['-std=c11', '-Wall', '-Werror', f'-I{DM / "android"}'], c, exe)
+            assert build.returncode == 0, build.stderr
             subprocess.run([str(exe), str(PACK)], check=True)
 
     def test_built_in_fallback(self):
@@ -63,7 +67,8 @@ class PixelFont(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             c, exe = Path(t) / 'f.c', Path(t) / 'f'
             c.write_text(FALLBACK)
-            subprocess.run([cc, '-std=c11', '-Wall', '-Werror', f'-I{DM / "android"}', str(c), '-o', str(exe)], check=True)
+            build = compile_cached(cc, ['-std=c11', '-Wall', '-Werror', f'-I{DM / "android"}'], c, exe)
+            assert build.returncode == 0, build.stderr
             subprocess.run([str(exe)], check=True)
 
     def test_fallback_header_matches_the_pack(self):

@@ -44,7 +44,7 @@ class AgentSettingsViewModel @Inject constructor(
         val profiles: List<AgentModelProfile> = emptyList(),
         val activeProfileId: String = "",
 
-        /** The assistant's entry on the game screen: the slim handle on the right edge. */
+        /** The assistant's entry on the game screen: the slim handle on the left edge. */
         val badgeInGame: Boolean = true,
 
         /** What went wrong with the model the player was editing (empty when nothing did). */

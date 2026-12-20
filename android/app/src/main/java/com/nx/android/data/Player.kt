@@ -33,14 +33,16 @@ object Player {
      * 把包交给游戏页。
      *
      * @param rebuild 重建运行库再开（游戏闪退后玩家点的「重新构建」）：目录里那份对不上也不将就
+     * @param config 这次重建用哪份构建核心（configs/ 下的文件夹名；"" = 沿用包记录的那一份）
      */
-    fun run(activity: Activity, port: Ported, name: String, rebuild: Boolean = false, devReplay: Boolean = false, onReady: (Boolean) -> Unit) {
+    fun run(activity: Activity, port: Ported, name: String, rebuild: Boolean = false,
+            config: String = "", onReady: (Boolean) -> Unit) {
         val i = Intent(activity, GameActivity::class.java)
             .putExtra(GameActivity.EXTRA_PACK, port.pack.absolutePath)
             .putExtra(GameActivity.EXTRA_TITLE_ID, port.titleId)
             .putExtra(GameActivity.EXTRA_NAME, name)
         if (rebuild) i.putExtra(GameActivity.EXTRA_REBUILD, true)
-        if (devReplay) i.putExtra(DevSync.EXTRA_DEV_REPLAY, true)
+        if (config.isNotBlank()) i.putExtra(GameActivity.EXTRA_CONFIG, config)
         activity.startActivity(i)
         onReady(true)
     }

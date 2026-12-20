@@ -2,10 +2,13 @@
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests'))
+from cc_cache import compile_cached
 
 
 class ExternalInputEventTest(unittest.TestCase):
@@ -39,7 +42,8 @@ int main(void) {
 }
 ''')
             exe = root / 'check'
-            subprocess.run([cc, '-Wall', '-Wextra', '-Werror', '-I'+t, '-I'+str(ROOT/'nxnative/dm/android'), str(source), '-o', str(exe)], check=True)
+            build = compile_cached(cc, ['-Wall', '-Wextra', '-Werror', '-I'+t, '-I'+str(ROOT/'nxnative/dm/android')], source, exe)
+            assert build.returncode == 0, build.stderr
             subprocess.run([str(exe)], check=True)
 
 

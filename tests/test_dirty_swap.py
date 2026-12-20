@@ -6,6 +6,7 @@ import unittest
 
 import sys; sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_cc   # noqa: E402
+from cc_cache import compile_cached  # noqa: E402
 
 
 class DirtySwap(unittest.TestCase):
@@ -297,8 +298,9 @@ int main(void) {
             c.write_text(harness)
             # -Wno-misleading-indentation: gcc (15.2, Alpine) refuses nvn_dirty.c's one-line release_page under -Werror; clang never warns there
             # -Wno-unused-result: glibc's fortified write() is warn_unused_result, so gcc (Ubuntu) refuses nvn_dirty.c's (void)write under -Werror; musl has no such attribute
-            subprocess.run(['cc', '-std=gnu11', '-pthread', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-misleading-indentation', '-Wno-unused-result',
-                            str(c), '-o', str(exe)], check=True)
+            build = compile_cached('cc', ['-std=gnu11', '-pthread', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-misleading-indentation', '-Wno-unused-result'],
+                            c, exe)
+            assert build.returncode == 0, build.stderr
             subprocess.run([str(exe)], check=True, timeout=60)
 
 

@@ -121,7 +121,7 @@ class Content(unittest.TestCase):
 
     def test_it_carries_the_version_the_changelog_and_the_links(self):
         content = ann.build_content('v0.3.0-alpha14', [('新', '进度上屏')])
-        self.assertIn('nx2androidX v0.3.0-alpha14', content)
+        self.assertIn('nx2Arm v0.3.0-alpha14', content)
         self.assertIn('• 新: 进度上屏', content)
         self.assertIn('https://github.com/zFitness/nx2androidX/releases/tag/v0.3.0-alpha14', content)
         self.assertIn(ann.QUARK_LINK, content)

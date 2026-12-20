@@ -11,6 +11,7 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / 'dm/tools')); sys.path.insert(0, str(REPO / 'dm/games'))
+sys.path.insert(0, str(REPO / 'dm/android/tools'))   # a profile's patches.py may import spv_post for its SPIR-V patch (patch_nso.py puts the folder on the path the same way)
 import game   # noqa: E402
 
 FILES = [REPO / 'dm/tools/sdk_patches.py'] + sorted((REPO / 'dm/games').glob('*/patches.py'))
@@ -48,18 +49,24 @@ class Registry(unittest.TestCase):
                     self.assertTrue(isinstance(off, int) and isinstance(oid, int) and HEX.match(word) and len(word) == 8 and why, f'{p} {bid} {off:#x}')
             for bid, fn in getattr(m, 'FRAME_STEP', {}).items():
                 self.assertTrue(callable(fn), f'{p} {bid}')
+            for key, fn in getattr(m, 'SPIRV', {}).items():   # a profile's SPIR-V patch: read by the Android shader build (shader_vk.py spirv_patches), not by patch_nso.py
+                self.assertRegex(key, r'^[0-9a-f]{16}$'); self.assertTrue(callable(fn), f'{p} {key}')
             # The tables upstream's rewriter reads that this fork's does not yet: BINDING (what each patch is bound to, documentation), CAPABILITIES (the features a build
             # declares), STUBS and the MATCH_* rules (upstream's function-matched patch subsystem). They are known, they are not read here.
-            known = ('CUTS', 'OBS', 'FRAME_STEP', 'BINDING', 'CAPABILITIES', 'STUBS', 'MATCH_CUTS', 'MATCH_FRAME_STEP', 'MATCH_STUBS')
-            self.assertFalse({k for k in vars(m) if k.isupper() and k not in known} - set(dir(__import__('nso_asm'))),
+            known = ('CUTS', 'OBS', 'FRAME_STEP', 'SPIRV', 'BINDING', 'CAPABILITIES', 'STUBS', 'MATCH_CUTS', 'MATCH_FRAME_STEP', 'MATCH_STUBS')
+            self.assertFalse({k for k, v in vars(m).items() if k.isupper() and isinstance(v, dict) and k not in known} - set(dir(__import__('nso_asm'))),
                              f'{p}: a table patch_nso.py does not read')
 
     def test_game_files_name_their_own_builds(self):
+        # This line's own candidates for builds a profile does not register, kept on purpose (inert until such a build is ported):
+        # TotK v1.0.0's wide-screen candidate CUTS (b7bb9627: "these rows stay until the real source is found")
+        unregistered_ok = {('0100F2C0115B6000', '082ce09b06e33a123cb1e2770f5f9147')}
         for p, m in MODS.items():
             if p.name != 'patches.py': continue
             own = builds_of(p.parent.name)
             for kind in ('CUTS', 'OBS', 'FRAME_STEP', 'STUBS', 'CAPABILITIES'):
                 for bid in getattr(m, kind, {}):
+                    if (p.parent.name, bid) in unregistered_ok: continue
                     self.assertIn(bid, own, f'{p}: {kind} of {bid}, which is no build of profile {p.parent.name}')
                     self.assertNotEqual(own[bid], 'sdk', f'{p}: {bid} is an sdk build; its patches go in dm/tools/sdk_patches.py')
 

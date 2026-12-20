@@ -15,7 +15,7 @@ TOOLS = Path(__file__).resolve().parents[1] / 'nxnative/dm/gfx/tools'
 
 
 class SerialPool:
-    def __init__(self, _workers, initializer, initargs):
+    def __init__(self, _workers, initializer, initargs, **_kwargs):   # mp_context and any later keyword are the pool's business, not the serial double's
         initializer(*initargs)
 
     def __enter__(self):

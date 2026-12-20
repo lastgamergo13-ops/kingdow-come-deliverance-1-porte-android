@@ -40,7 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nx.android.R
-import com.nx.android.data.PhantomFix
+import com.nx.android.data.AdbPairing
 import com.nx.android.domain.EnvCheck
 import com.nx.android.domain.PhantomCheck
 import com.nx.android.domain.ProfilesPackage
@@ -133,6 +133,16 @@ fun EnvChecklistDialog(
                         action = if (state.keysOk) null else stringResource(R.string.common_modify),
                         onAction = onPickKeys,
                     )
+                    // 固件：整机级的一份，可选项（只有读主机系统数据的游戏才需要）
+                    CheckLine(
+                        stringResource(R.string.fw_title),
+                        if (firmware.isNotBlank()) EnvCheck.Level.OK else EnvCheck.Level.HINT,
+                        if (firmware.isNotBlank()) firmware else stringResource(R.string.fw_not_imported),
+                        action = if (firmware.isNotBlank()) null else stringResource(R.string.fw_import),
+                        onAction = onImportFirmware,
+                    )
+                    // 这一行下面说明它是干什么的：光写「没导入」，玩家不知道要不要管它
+                    if (firmware.isBlank()) FirmwareHint()
                     // 游戏档案：App 不带档案（几百 MB 的着色器表），玩家自己导入一份
                     CheckLine(
                         stringResource(R.string.profiles_title),
@@ -310,9 +320,9 @@ private fun ProfilesOption(title: String, hint: String, enabled: Boolean, onClic
  */
 @Composable
 private fun PhantomLine(state: EnvironmentCheckUiState, refresh: () -> Unit, onFix: () -> Unit) {
-    val st = PhantomFix.state
+    val st = AdbPairing.state
     // 修好了就再读一次：这一行跟着变绿
-    LaunchedEffect(st) { if (st is PhantomFix.State.Done) refresh() }
+    LaunchedEffect(st) { if (st is AdbPairing.State.Done) refresh() }
     val row = PhantomCheck.row(state.phantom)
     val detail = when {
         !state.phantomKnown -> stringResource(R.string.env_check_phantom_reading)

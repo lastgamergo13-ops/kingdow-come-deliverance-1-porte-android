@@ -68,7 +68,7 @@ def auth_headers(tok: str, accept: str = "application/vnd.github+json") -> dict:
     """The request headers, with the token only when there is one."""
     headers = {
         "Accept": accept,
-        "User-Agent": "nx2androidX-fetch-memory-model",
+        "User-Agent": "nx2Arm-fetch-memory-model",
     }
     if tok:
         headers["Authorization"] = f"Bearer {tok}"

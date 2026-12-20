@@ -1,12 +1,14 @@
 package com.nx.android.data.playback
 
+import com.nx.android.domain.playback.EnvSwitchChoice
 import java.io.File
 
 /**
- * A data pack's run options: the game's language and the Vulkan driver, as env.txt rows the host reads at its
- * start (DM_LANG / DM_VK_DRIVER — the choices the per-game APK's launcher page used to keep). The options come
- * from the pack's lists (languages.txt, drivers.txt); writing replaces the two rows in place, everything else
- * (the profile's rows, the comments) stays. Free of Android, so the tests run on the JVM.
+ * A data pack's run options: the game's language, the Vulkan driver, the run switches and the external display,
+ * as env.txt rows (most are read by the host at its start; NX2A_EXTERNAL_DISPLAY is the app's own, read when the
+ * game starts). The options come from the pack's lists (languages.txt, drivers.txt); writing
+ * replaces only the rows it owns, everything else (the profile's rows, the comments) stays. Free of Android, so
+ * the tests run on the JVM.
  */
 internal object PackEnvStore {
 
@@ -51,6 +53,42 @@ internal object PackEnvStore {
     }
 
     /**
+     * A three-state switch row: no row means "follow the profile", `1` is on, `0` is off. Any other value
+     * reads as "follow" so the panel never invents a choice the host would not understand.
+     */
+    private fun switch(pack: File, key: String): EnvSwitchChoice {
+        for (l in lines(pack)) {
+            val (k, v) = splitRow(l)
+            if (k == key) return when (v.trim()) {
+                "1" -> EnvSwitchChoice.ON
+                "0" -> EnvSwitchChoice.OFF
+                else -> EnvSwitchChoice.FOLLOW
+            }
+        }
+        return EnvSwitchChoice.FOLLOW
+    }
+
+    fun mtReplay(pack: File): EnvSwitchChoice = switch(pack, "DM_VK_MT_REPLAY")
+    fun menuButton(pack: File): EnvSwitchChoice = switch(pack, "DM_MENU_BUTTON")
+    fun movieFast(pack: File): EnvSwitchChoice = switch(pack, "DM_MOVIE_FAST")
+
+    /**
+     * The external display (NX2A_EXTERNAL_DISPLAY): the row absent = off, `1` = on. Two states are enough —
+     * there is no profile value to follow (the porter never writes the row, so following it would be off
+     * anyway); the app reads the row itself when the game starts (which window the game draws to is the
+     * app's decision). The key stays out of the DM_ namespace on purpose: the core's settings registry
+     * (dm_settings.c) wants a settings.tsv row for every DM_ name and warns [RED] otherwise, and nothing
+     * in the core reads this app-owned row; NX2A_ is the app's own namespace.
+     */
+    fun externalDisplay(pack: File): Boolean {
+        for (l in lines(pack)) {
+            val (k, v) = splitRow(l)
+            if (k == "NX2A_EXTERNAL_DISPLAY") return v.trim() == "1"
+        }
+        return false
+    }
+
+    /**
      * The default driver: writes [driver] into the pack's row when the row is not there at all (the player never
      * picked one). An empty row — the player picked the device's own driver — is left alone: the default never
      * takes that choice back.
@@ -61,14 +99,41 @@ internal object PackEnvStore {
         set(pack, lang, driver)
     }
 
-    /** Sets the rows (null removes one, an empty driver writes an empty row); the file's other lines keep their places */
-    fun set(pack: File, lang: String?, driver: String?) {
-        val rest = lines(pack).filter { l ->
-            val (k, _) = splitRow(l)
-            k != "DM_LANG" && k != "DM_VK_DRIVER"
-        }.toMutableList()
+    /** Sets the language and driver rows, leaving the switch rows as they were. */
+    fun set(pack: File, lang: String?, driver: String?) =
+        set(pack, lang, driver, mtReplay(pack), menuButton(pack), movieFast(pack), externalDisplay(pack))
+
+    /** Sets all rows; a caller that only changes one switch keeps the current values of the others. */
+    fun set(pack: File, lang: String?, driver: String?, replay: EnvSwitchChoice) =
+        set(pack, lang, driver, replay, menuButton(pack), movieFast(pack), externalDisplay(pack))
+
+    /** The three switches without the external display: the panel's older callers (tests, defaults). */
+    fun set(pack: File, lang: String?, driver: String?, replay: EnvSwitchChoice,
+            menuButton: EnvSwitchChoice, movieFast: EnvSwitchChoice) =
+        set(pack, lang, driver, replay, menuButton, movieFast, externalDisplay(pack))
+
+    /**
+     * Sets the rows (null removes one, an empty driver writes an empty row); the file's other lines keep their
+     * places. A switch row is dropped when it follows the profile, and appended as `1`/`0` for an explicit choice
+     * so it overrides an earlier profile row in the host's sequential env parsing. The external display is a plain
+     * boolean: on writes `1`, off drops the row (the row's absence is off — nothing else writes it).
+     */
+    fun set(pack: File, lang: String?, driver: String?, replay: EnvSwitchChoice,
+            menuButton: EnvSwitchChoice, movieFast: EnvSwitchChoice, external: Boolean) {
+        val owned = setOf("DM_LANG", "DM_VK_DRIVER", "DM_VK_MT_REPLAY", "DM_MENU_BUTTON", "DM_MOVIE_FAST", "NX2A_EXTERNAL_DISPLAY")
+        val rest = lines(pack).filter { l -> splitRow(l).first !in owned }.toMutableList()
         lang?.let { rest.add("DM_LANG=$it") }
         driver?.let { rest.add("DM_VK_DRIVER=$it") }
+        for ((key, value) in listOf(
+            "DM_VK_MT_REPLAY" to replay, "DM_MENU_BUTTON" to menuButton, "DM_MOVIE_FAST" to movieFast,
+        )) {
+            when (value) {
+                EnvSwitchChoice.ON -> rest.add("$key=1")
+                EnvSwitchChoice.OFF -> rest.add("$key=0")
+                EnvSwitchChoice.FOLLOW -> Unit
+            }
+        }
+        if (external) rest.add("NX2A_EXTERNAL_DISPLAY=1")
         val env = File(pack, "env.txt")
         val tmp = File(pack, "env.txt.new")
         tmp.writeText((rest + "").joinToString("\n"), Charsets.UTF_8)   // trailing newline, as the porter wrote it
@@ -78,211 +143,7 @@ internal object PackEnvStore {
         }
     }
 
-    private val KCD_TITLE_IDS = setOf("010021601C496000", "0100650018FE0000")
-
-    private val KCD_FORCED_ENV = linkedMapOf(
-        "DM_GPU_TURBO" to "1",
-        "DM_VK_ASYNC_PIPE" to "1",
-    )
-
-    private val KCD_DEFAULT_ENV = linkedMapOf(
-        "DM_LANG" to "en-US",
-        "DM_FPS_TARGET" to "30",
-        "DM_ADAPTIVE_FPS" to "0",
-        "DM_VK_FRONT" to "2",
-        "DM_GPU_TURBO" to "1",
-        "DM_VK_CB_DRAWS" to "0",
-        "DM_VK_ASYNC_PIPE" to "1",
-        "DM_VK_ORDER_KEEP" to "0",
-        "DM_VK_NAN_SANITIZE" to "1",
-        "DM_VK_EXPAND_320X180" to "1",
-        "DM_VK_C2_FAST" to "1",
-        "DM_VK_MT_REPLAY" to "1",
-        "DM_VK_ZCOPY_SNAPSHOT" to "1",
-        "DM_VK_SUBGROUP_PIN" to "64",
-    )
-
-    private val KCD_REMOVED_ENV = setOf("DM_PIN_REPLAY", "DM_RENDER_SCALE")
-
-    /**
-     * Ensures cached KCD `env.txt` files receive verified performance defaults on upgrade
-     * while preserving dynamic path rows (DM_ROMFS, DM_SHARED_FONT, DM_SHARED_FONT_EXT, DM_VK_DRIVER)
-     * and removing deprecated flags (DM_PIN_REPLAY, DM_RENDER_SCALE).
-     */
-    fun ensureKcdDefaults(pack: File, titleId: String?, fpsPin: Int? = null) {
-        if (titleId == null || titleId.uppercase() !in KCD_TITLE_IDS) return
-        val env = File(pack, "env.txt")
-        if (!env.isFile) return
-        val existing = lines(pack)
-        val presentKeys = HashSet<String>()
-        val out = ArrayList<String>(existing.size + KCD_DEFAULT_ENV.size)
-        var changed = false
-        for (l in existing) {
-            val (k, v) = splitRow(l)
-            if (k in KCD_REMOVED_ENV) {
-                changed = true
-                continue
-            }
-            if (k in KCD_FORCED_ENV) {
-                val target = KCD_FORCED_ENV.getValue(k)
-                presentKeys.add(k)
-                if (v != target) {
-                    out.add("$k=$target")
-                    changed = true
-                } else {
-                    out.add(l)
-                }
-            } else {
-                if (k.isNotEmpty()) presentKeys.add(k)
-                out.add(l)
-            }
-        }
-        for ((k, v) in KCD_DEFAULT_ENV) {
-            if (k !in presentKeys) {
-                out.add("$k=$v")
-                changed = true
-            }
-        }
-        if (changed) {
-            writeEnvLines(pack, out)
-        }
-        if (fpsPin != null) {
-            updateFpsConfig(pack, fpsPin)
-        }
-    }
-
-    /**
-     * Dynamically updates `DM_FPS_TARGET`, `DM_ADAPTIVE_FPS`, `DM_FPS_CEILING` in `env.txt`
-     * and `sys_MaxFPS` in `user.cfg` (both `pack/RomFS/user.cfg` and `DM_ROMFS/user.cfg` if present)
-     * so selecting 60 FPS or Unlocked/0 in the UI unlocks the frame rate while 30 keeps the safe cap.
-     */
-    fun updateFpsConfig(pack: File, fps: Int) {
-        val target = when (fps) {
-            0 -> "0"
-            60, 40 -> "60"
-            else -> "30"
-        }
-        val adaptive = if (fps == 30) "0" else "1"
-        val ceiling = if (fps == 30) "30" else "0"
-        val maxFps = when (fps) {
-            0 -> 0
-            60 -> 60
-            40 -> 40
-            else -> 30
-        }
-
-        val envFile = File(pack, "env.txt")
-        var dmRomfs: String? = null
-        if (envFile.isFile) {
-            val existing = lines(pack)
-            val updates = linkedMapOf(
-                "DM_FPS_TARGET" to target,
-                "DM_ADAPTIVE_FPS" to adaptive,
-                "DM_FPS_CEILING" to ceiling,
-            )
-            val seen = HashSet<String>()
-            val out = ArrayList<String>(existing.size + updates.size)
-            var changed = false
-            for (l in existing) {
-                val (k, v) = splitRow(l)
-                if (k == "DM_ROMFS" && v.isNotBlank()) dmRomfs = v.trim()
-                val want = updates[k]
-                if (want != null) {
-                    seen.add(k)
-                    if (v != want) {
-                        out.add("$k=$want")
-                        changed = true
-                    } else {
-                        out.add(l)
-                    }
-                } else {
-                    out.add(l)
-                }
-            }
-            for ((k, v) in updates) {
-                if (k !in seen) {
-                    out.add("$k=$v")
-                    changed = true
-                }
-            }
-            if (changed) writeEnvLines(pack, out)
-        }
-
-        val cfgTargets = LinkedHashSet<File>()
-        val packCfg = File(pack, "RomFS/user.cfg")
-        if (packCfg.isFile) cfgTargets.add(packCfg)
-        if (!dmRomfs.isNullOrBlank()) {
-            val extCfg = File(dmRomfs, "user.cfg")
-            if (extCfg.isFile) cfgTargets.add(extCfg)
-        }
-        for (cfg in cfgTargets) {
-            updateUserCfgMaxFps(cfg, maxFps)
-        }
-    }
-
-    private fun updateUserCfgMaxFps(cfg: File, maxFps: Int) {
-        val raw = try { cfg.readText(Charsets.UTF_8) } catch (_: Exception) { return }
-        val lines = raw.split('\n').map { it.trimEnd('\r') }.toMutableList()
-        while (lines.isNotEmpty() && lines.last().isEmpty()) lines.removeAt(lines.lastIndex)
-        val wantLine = "sys_MaxFPS = $maxFps"
-        var found = false
-        var changed = false
-        for (i in lines.indices) {
-            val t = lines[i].trim()
-            if (t.startsWith(";")) continue
-            if (t.matches(Regex("^sys_MaxFPS\\s*=.*", RegexOption.IGNORE_CASE))) {
-                found = true
-                if (t != wantLine) {
-                    lines[i] = wantLine
-                    changed = true
-                }
-            }
-        }
-        if (!found) {
-            lines.add(wantLine)
-            changed = true
-        }
-        if (!changed) return
-        val tmp = File(cfg.parentFile, "${cfg.name}.new")
-        val body = lines.joinToString("\n") + "\n"
-        tmp.writeText(body, Charsets.UTF_8)
-        if (!tmp.renameTo(cfg)) {
-            cfg.writeText(body, Charsets.UTF_8)
-            tmp.delete()
-        }
-    }
-
-    /** The value of one env.txt row, or null when there is none */
-    fun envRow(pack: File, key: String): String? =
-        lines(pack).map { splitRow(it) }.firstOrNull { it.first == key }?.second?.trim()
-
-    /** Sets one env.txt row (null removes it); the porter's comments and the other rows stay as they are */
-    fun setEnvRow(pack: File, key: String, value: String?) {
-        val out = ArrayList<String>()
-        var done = false
-        for (l in lines(pack)) {
-            if (splitRow(l).first == key) {
-                if (value != null && !done) { out.add("$key=$value"); done = true }
-            } else {
-                out.add(l)
-            }
-        }
-        if (value != null && !done) out.add("$key=$value")
-        writeEnvLines(pack, out)
-    }
-
-    private fun writeEnvLines(pack: File, out: List<String>) {
-        val env = File(pack, "env.txt")
-        val tmp = File(pack, "env.txt.new")
-        val body = (out + "").joinToString("\n")
-        tmp.writeText(body, Charsets.UTF_8)
-        if (!tmp.renameTo(env)) {
-            env.writeText(body, Charsets.UTF_8)
-            tmp.delete()
-        }
-    }
-
-    private fun lines(pack: File): List<String> =   // env.txt: the rows and the porter's comments, both (set() only rewrites its own two rows)
+    private fun lines(pack: File): List<String> =   // env.txt: the rows and the porter's comments, both (set() only rewrites its own rows)
         try { File(pack, "env.txt").readText(Charsets.UTF_8).split('\n').map { it.trimEnd('\r') }.filter { it.isNotEmpty() } }
         catch (e: Exception) { emptyList() }
 

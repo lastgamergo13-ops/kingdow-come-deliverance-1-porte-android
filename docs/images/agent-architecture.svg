@@ -24,7 +24,7 @@
 
   <rect class="bg" x="0" y="0" width="1800" height="1080"/>
 
-  <text class="tb" x="60" y="58">nx2androidX — the assistant, entirely on the phone</text>
+  <text class="tb" x="60" y="58">nx2Arm — the assistant, entirely on the phone</text>
   <text class="ts" x="60" y="88">No PC, no root, no proot. The agent runs inside the app's own Linux environment; the model is the player's.</text>
 
   <!-- the phone -->

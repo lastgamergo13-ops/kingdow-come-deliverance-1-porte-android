@@ -54,18 +54,14 @@ import com.nx.android.appstate.PortState
 import com.nx.android.data.AppLocale
 import com.nx.android.data.AppLog
 import com.nx.android.data.AppVersion
-import com.nx.android.data.CheatRepo
-import com.nx.android.data.DevSync
 import com.nx.android.data.Gamespec
 import com.nx.android.data.LogBundle
 import com.nx.android.data.Player
 import com.nx.android.data.PrefsStore
-import com.nx.android.data.ProfilesPack
 import com.nx.android.data.porting.BuildSessionRepository
 import com.nx.android.core.storage.AppPaths
 import androidx.core.content.FileProvider
 import com.nx.android.data.library.LibraryFileScanner
-import com.nx.android.domain.GameEntry
 import com.nx.android.domain.GameIdentity
 import com.nx.android.domain.LaunchDecision
 import com.nx.android.domain.LibraryLogic
@@ -75,9 +71,6 @@ import com.nx.android.app.AppActions
 import com.nx.android.app.AppRoot
 import com.nx.android.app.CrashReport
 import com.nx.android.input.GamepadScan
-import com.nx.android.input.PadCalibration
-import com.nx.android.input.PadTestInput
-import com.nx.android.input.ui.PadCenterController
 import com.nx.android.core.ui.nav.NavEdge
 import com.nx.android.core.ui.nav.NavKey
 import com.nx.android.core.ui.nav.NavKeys
@@ -92,7 +85,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -149,16 +141,6 @@ class MainActivity : ComponentActivity() {
     var launchTab = 0
     private var launchBuildId by mutableStateOf("")
 
-    /** 手柄中心（首页顶栏的入口）：档案跟游戏共用同一个文件 */
-    private val padController by lazy { PadCenterController.forContext(this) }
-
-    /** 导入或清除了金手指：这个数一变，设置页那一行跟着重画 */
-    private var cheatsChanged by mutableStateOf(0)
-
-    /** 首页的手柄中心开着吗（开着的时候手柄的键不进库页，只进示波与抓键）。
-     *  这一份是**唯一**的那份：分发层（dispatchKeyEvent）与页面读的都是它。 */
-    var padCenterOpen by mutableStateOf(false)
-
     /** The assistant's full chat page is open (the portrait one)? The one copy: AppRoot's entry writes it,
      *  the orientation collector in onCreate reads it. The side panel does not count — it is landscape. */
     private var agentFullOpen by mutableStateOf(false)
@@ -169,7 +151,6 @@ class MainActivity : ComponentActivity() {
 
     /** 上一次那个游戏闪退了：弹框把那三条路摆出来（重新构建 / 重新移植 / 反馈） */
     private var crash by mutableStateOf<CrashReport?>(null)
-    private var devLaunching = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -198,16 +179,12 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == GameShortcuts.ACTION) {
             intent.getStringExtra(GameShortcuts.EXTRA_TITLE_ID)?.let { onShortcut(it) }
         }
-        if (isDevLaunchIntent(intent)) {
-            handleDevLaunch(intent!!)
-        }
         setContent {
             AppRoot(prefs, locale, port, library, onboarding, drivers, environmentSetup, actions,
-                launchTab, launchBuildId, padController, agentSetup, agentConversation, pageState,
-                padCenterOpen = padCenterOpen, onPadCenter = { padCenterOpen = it },
+                launchTab, launchBuildId, agentSetup, agentConversation, pageState,
                 agentFullOpen = agentFullOpen, onAgentFull = { agentFullOpen = it },
                 crash = crash, onCrashHandled = { crash = null },
-                onExportGamespec = { titleId -> exportGamespec(titleId) })
+                onExportBuildCore = { titleId, config -> exportBuildCore(titleId, config) })
         }
         // The chat page is portrait: while it is open the screen turns; closed, the sensor landscape lock
         // returns. orientation sits in the manifest's configChanges, so this only re-lays the tree out —
@@ -227,16 +204,6 @@ class MainActivity : ComponentActivity() {
         // It happens here, at the app's start, before any port: a port that is running is never interrupted.
         envBuild.startIfNeeded()
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                ProfilesPack.ensureBundled(this@MainActivity, File(paths.nxHome, "profiles"))
-                if (prefs.bool(PrefsStore.DEV_AUTO_SYNC, true) && storageGranted()) {
-                    val synced = DevSync.syncStagedProfiles(paths.nxHome)
-                    if (synced.isNotEmpty()) {
-                        AppLog.line("[dev-sync] synced staged profiles: ${synced.joinToString(", ")}")
-                    }
-                }
-            }
-            envCheck.refreshProfiles()
             drivers.ensureShipped()
             drivers.refresh()
         }
@@ -261,7 +228,8 @@ class MainActivity : ComponentActivity() {
                 val packDir = library.packDirOf(file)?.absolutePath
                 PortService.start(this, file.absolutePath, prefs.keys,
                                   cfg.touch, cfg.fps60, cfg.experimental, cfg.aliasHeadroom,
-                                  cfg.sharedFont, firmwareRepo.folder ?: "", cfg.mtReplay, packDir, cfg.lowMem)
+                                  cfg.sharedFont, firmwareRepo.folder ?: "", cfg.mtReplay, packDir, cfg.lowMem,
+                                  cfg.buildCore)
             } else {
                 toast(locale.str(R.string.builds_needs_storage)); askStorage()
             }
@@ -274,8 +242,8 @@ class MainActivity : ComponentActivity() {
             if (ported == null) toast(locale.str(R.string.lib_artifact_missing))
             else runGate(ported.pack, ported.name)
         },
-        // 闪退之后的「重新构建」：重建运行库再进一次游戏（门还是那一扇）
-        onRunRebuild = { pack, name -> runGate(pack, name, rebuild = true) },
+        // 闪退之后的「重新构建」：重建运行库再进一次游戏（门还是那一扇）；config 是点名要用的构建核心
+        onRunRebuild = { pack, name, config -> runGate(pack, name, rebuild = true, config = config) },
         onSendToDesktop = { e ->
             val ported = e.pack
             if (ported == null) toast(locale.str(R.string.lib_artifact_missing))
@@ -290,11 +258,6 @@ class MainActivity : ComponentActivity() {
         // 名字取自 envCheck 那份状态：导入或清除之后，这一行立刻跟着变（普通读 prefs 不会刷新界面）
         firmware = { envCheck.firmwareName },
         onImportFirmware = { zip -> importFirmware(zip) },
-        // 金手指：社区的 Atmosphère 文件，玩家导入一个 zip（App 不带）
-        cheatGames = { cheatGames() },
-        cheatFiles = { cheatFiles() },
-        onImportCheats = { zip -> importCheats(zip) },
-        onClearCheats = { clearCheats() },
         // 游戏档案：玩家导入的档案包（App 不带档案），导入的是 App 私有目录里的那一份
         onImportProfiles = { zip -> importProfiles(zip) },
         onClearFirmware = {
@@ -305,12 +268,6 @@ class MainActivity : ComponentActivity() {
         // 文件管理器能不能看见 App 的私有目录（运行时、存档、日志）。文档提供器自己读这份设置。
         fileProvider = { prefs.bool(PrefsStore.FILE_PROVIDER, true) },
         onSetFileProvider = { on -> prefs.put(PrefsStore.FILE_PROVIDER, on) },
-        devAutoSync = { prefs.bool(PrefsStore.DEV_AUTO_SYNC, true) },
-        onSetDevAutoSync = { on ->
-            prefs.put(PrefsStore.DEV_AUTO_SYNC, on)
-            AppLog.line("[dev-sync] ${if (on) "enabled" else "disabled"} (${DevSync.defaultDevRoot().absolutePath})")
-        },
-        onDevSyncAndLaunch = { triggerDevSyncAndLaunch() },
         onShareBuildLog = { id ->
             lifecycleScope.launch {
                 val session = port.history.firstOrNull { it.id == id }
@@ -362,48 +319,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * 导入金手指包：社区的 Atmosphère 文件（App 不带，玩家从社区仓库或论坛上拿 zip）。
-     * 解到 App 自己的目录（files/cheats/<title ID>/<build ID>.txt），抽屉里那个游戏就有金手指了。
-     * 分辨率类的条目不要（App 有自己的渲染比例），只有分辨率的文件不写。
-     */
-    private fun importCheats(zip: File) {
-        if (!zip.isFile) { toast(locale.str(R.string.cheats_import_failed, zip.name)); return }
-        lifecycleScope.launch {
-            val r = withContext(Dispatchers.IO) {
-                runCatching { CheatRepo.importZip(zip, filesDir) }
-            }
-            r.onSuccess { s ->
-                AppLog.line("cheats: imported ${s.files} file(s) for ${s.gameCount} game(s) from ${zip.name}")
-                toast(locale.str(R.string.cheats_imported_toast, s.gameCount, s.files))
-                cheatsChanged++
-            }.onFailure { e ->
-                AppLog.line("[RED] cheats: the import failed: ${e.message}")
-                toast(locale.str(R.string.cheats_import_failed, e.message ?: zip.name))
-            }
-        }
-    }
 
-    /** 忘掉导入的金手指：App 私有目录里的那一份删掉（游戏里的那些也不再有） */
-    private fun clearCheats() {
-        CheatRepo.root(filesDir).deleteRecursively()
-        AppLog.line("cheats: the imported cheats were removed")
-        toast(locale.str(R.string.cheats_cleared))
-        cheatsChanged++
-    }
 
-    /** 导入过的金手指：几个游戏、几个文件（设置页那一行） */
-    private fun cheatGames(): Int {
-        cheatsChanged            // 导入或清除之后这一行要重画
-        return CheatRepo.root(filesDir).listFiles()?.count { it.isDirectory } ?: 0
-    }
 
-    private fun cheatFiles(): Int {
-        cheatsChanged
-        return CheatRepo.root(filesDir).listFiles()?.sumOf { dir ->
-            dir.listFiles()?.count { it.name.endsWith(".txt") } ?: 0
-        } ?: 0
-    }
 
     /**
      * 导入游戏档案包：App 不带档案（几百 MB 的着色器表），玩家导入一份，移植器在自己的目录里找到它们。
@@ -423,8 +341,8 @@ class MainActivity : ComponentActivity() {
      *
      * @param rebuild 重建运行库再开（闪退后的「重新构建」）：门还是那一扇，只是游戏页多了一件差事
      */
-    private fun runGate(pack: File, name: String, rebuild: Boolean = false, alreadySynced: Boolean = false, devReplay: Boolean = false) {
-        LibraryFileScanner.portFromPack(pack, paths.runtimes)?.let { ported ->
+    private fun runGate(pack: File, name: String, rebuild: Boolean = false, config: String = "") {
+        LibraryFileScanner.portFromPack(pack)?.let { ported ->
             when (LibraryLogic.launchDecision(player.processAlive(this), player.currentTitleId(), ported.titleId)) {
                 // 跑的正是这一个：带回前台，不重启
                 LaunchDecision.RESUME -> GameActivity.resume(this)
@@ -435,7 +353,7 @@ class MainActivity : ComponentActivity() {
                           else locale.str(R.string.lib_game_still_running, player.currentName()))
                 }
                 // 没有游戏在跑：全新启动
-                LaunchDecision.START -> launchStart(ported, name, rebuild, alreadySynced, devReplay)
+                LaunchDecision.START -> launchStart(ported, name, rebuild, config)
             }
         } ?: toast(locale.str(R.string.main_cannot_run_not_a_pack, pack.name))
     }
@@ -448,216 +366,40 @@ class MainActivity : ComponentActivity() {
     private fun onShortcut(titleId: String) {
         if (resolveShortcutByMemory(titleId)) { if (!isTaskRoot) finish(); return }
         lifecycleScope.launch {
-            val hit = awaitLibraryGames().firstOrNull { it.titleId.equals(titleId, ignoreCase = true) }?.pack
+            val games = snapshotFlow { library.scanning to library.games }
+                .filter { (scanning, games) -> scanning || games.isNotEmpty() }   // 扫描中，或已经有卡
+                .map { (scanning, games) -> if (scanning) null else games }        // 扫描结束后交出结果
+                .filterNotNull()
+                .first()
+            val hit = games.firstOrNull { it.titleId.equals(titleId, ignoreCase = true) }?.pack
             if (hit != null) runGate(hit.pack, hit.name)
             else toast(locale.str(R.string.shortcut_disabled))
             if (!isTaskRoot) finish()   // 叠在游戏页上面的那份多余实例退掉：任务里还是 游戏页 > 库页
         }
     }
 
-    private suspend fun awaitLibraryGames(): List<GameEntry> =
-        snapshotFlow { library.scanning to library.games }
-            .filter { (scanning, games) -> scanning || games.isNotEmpty() }   // 扫描中，或已经有卡
-            .map { (scanning, games) -> if (scanning) null else games }        // 扫描结束后交出结果
-            .filterNotNull()
-            .first()
-
     /** 按记住的包路径验证一次（不等库扫描）：命中就过门 */
     private fun resolveShortcutByMemory(titleId: String): Boolean {
-        val ported = resolvePortedByMemory(titleId) ?: return false
+        val path = try { prefs.json(PrefsStore.LIB_PACKS).optString(titleId.uppercase()) } catch (_: Exception) { "" }
+        if (path.isEmpty()) return false
+        val ported = LibraryFileScanner.portFromPack(File(path)) ?: return false
+        if (!ported.titleId.equals(titleId, ignoreCase = true)) return false
         runGate(ported.pack, ported.name)
         return true
-    }
-
-    private fun resolvePortedByMemory(titleId: String): Ported? {
-        val path = try { prefs.json(PrefsStore.LIB_PACKS).optString(titleId.uppercase()) } catch (_: Exception) { "" }
-        if (path.isEmpty()) return null
-        val ported = LibraryFileScanner.portFromPack(File(path), paths.runtimes) ?: return null
-        return ported.takeIf { it.titleId.equals(titleId, ignoreCase = true) }
-    }
-
-    private fun isDevLaunchIntent(intent: Intent?): Boolean {
-        if (intent == null) return false
-        if (intent.action == DevSync.ACTION_LAUNCH || intent.action == DevSync.LEGACY_ACTION_LAUNCH) return true
-        val data = intent.data
-        return intent.action == Intent.ACTION_VIEW && data?.scheme == DevSync.SCHEME_LAUNCH && data.host == "launch"
-    }
-
-    private fun extractDevTitleId(intent: Intent): String {
-        val fromExtra = intent.getStringExtra(DevSync.EXTRA_TITLE_ID)?.trim().orEmpty()
-        if (fromExtra.isNotEmpty()) return fromExtra
-        val data = intent.data
-        if (data?.scheme == DevSync.SCHEME_LAUNCH && data.host == "launch") {
-            return data.lastPathSegment?.trim().orEmpty()
-        }
-        return ""
-    }
-
-    /**
-     * Termux / shell direct launch (`am start -a com.warhome.kcd.ACTION_DEV_LAUNCH --es title_id ...`
-     * or `kcdplay://launch/<title_id>`). Runs pre-launch sync from `/sdcard/Download/nx2a_dev/<title_id>/`
-     * when All Files Access is granted and starts the game directly into play mode.
-     */
-    private fun handleDevLaunch(intent: Intent) {
-        if (!prefs.bool(PrefsStore.DEV_AUTO_SYNC, true)) {
-            AppLog.line("[RED] [dev-sync] ignored DEV_LAUNCH while Dev Auto-Sync is disabled")
-            toast(locale.str(R.string.dev_sync_disabled_toast))
-            return
-        }
-        if (!storageGranted()) {
-            toast(locale.str(R.string.builds_needs_storage))
-            askStorage()
-            return
-        }
-        val explicitPack = intent.getStringExtra(DevSync.EXTRA_PACK)?.trim().orEmpty()
-        val explicitTitleId = extractDevTitleId(intent)
-        val doSync = intent.getBooleanExtra(DevSync.EXTRA_SYNC, true)
-        val rebuild = intent.getBooleanExtra(DevSync.EXTRA_REBUILD, false)
-        val doLaunch = intent.getBooleanExtra(DevSync.EXTRA_LAUNCH, true)
-        val devReplay = intent.getBooleanExtra(DevSync.EXTRA_DEV_REPLAY, false)
-        val waitExitMs = intent.getLongExtra("wait_exit_ms", 0L).coerceIn(0L, 2500L)
-
-        lifecycleScope.launch {
-            if (waitExitMs > 0L) {
-                val deadline = System.currentTimeMillis() + waitExitMs
-                while (player.processAlive(this@MainActivity) && System.currentTimeMillis() < deadline) {
-                    delay(80)
-                }
-            }
-            val fastPorted = when {
-                explicitPack.isNotEmpty() -> LibraryFileScanner.portFromPack(File(explicitPack), paths.runtimes)
-                explicitTitleId.isNotEmpty() -> resolvePortedByMemory(explicitTitleId)
-                else -> null
-            }
-            val games = if (fastPorted != null) library.games else {
-                if (!library.scanning && library.games.isEmpty()) library.rescan()
-                awaitLibraryGames()
-            }
-            val target = fastPorted?.let { it to it.name.ifBlank { it.titleId } }
-                ?: resolveDevTarget(games, explicitTitleId)
-
-            if (target == null) {
-                if (!doSync || doLaunch) toast(locale.str(R.string.dev_launch_no_target))
-                if (!isTaskRoot) finish()
-                return@launch
-            }
-            var (ported, displayName) = target
-            if (doSync) {
-                val res = withContext(Dispatchers.IO) { DevSync.syncGame(ported, paths, this@MainActivity) }
-                logDevSyncResult(res)
-                ported = LibraryFileScanner.portFromPack(ported.pack, paths.runtimes) ?: ported
-                if (ported.name.isNotBlank()) displayName = ported.name
-                library.rescan()
-                if (!doLaunch) {
-                    toast(locale.str(R.string.dev_sync_done_toast, res.filesSynced, res.logsMirrored))
-                    if (!isTaskRoot) finish()
-                    return@launch
-                }
-            }
-            if (doLaunch) {
-                runGate(ported.pack, displayName, rebuild = rebuild, alreadySynced = doSync, devReplay = devReplay)
-            }
-            if (!isTaskRoot) finish()
-        }
-    }
-
-    private fun logDevSyncResult(res: DevSync.SyncResult) {
-        if (res.pulledFiles.isNotEmpty()) {
-            val msg = "[dev-sync] synced ${res.titleId}: ${res.pulledFiles.joinToString(", ")}"
-            AppLog.line(msg)
-            android.util.Log.i("nx2a-devsync", msg)
-        }
-        if (res.exportedFiles.isNotEmpty()) {
-            val msg = "[dev-sync] exported ${res.titleId}/out: ${res.exportedFiles.joinToString(", ")}"
-            AppLog.line(msg)
-            android.util.Log.i("nx2a-devsync", msg)
-        }
-    }
-
-    private fun triggerDevSyncAndLaunch() {
-        if (!prefs.bool(PrefsStore.DEV_AUTO_SYNC, true)) {
-            toast(locale.str(R.string.dev_sync_disabled_toast))
-            return
-        }
-        if (!storageGranted()) {
-            toast(locale.str(R.string.builds_needs_storage))
-            askStorage()
-            return
-        }
-        lifecycleScope.launch {
-            if (!library.scanning && library.games.isEmpty()) library.rescan()
-            val games = if (!library.scanning && library.games.isNotEmpty()) library.games else awaitLibraryGames()
-            val portedPacks = games.mapNotNull { g -> g.pack?.let { it to g.label } }
-            val (pulled, exported) = withContext(Dispatchers.IO) {
-                var pCount = 0; var eCount = 0
-                for ((p, _) in portedPacks) {
-                    val res = DevSync.syncGame(p, paths, this@MainActivity)
-                    logDevSyncResult(res)
-                    pCount += res.filesSynced; eCount += res.logsMirrored
-                }
-                pCount to eCount
-            }
-            library.rescan()
-            toast(locale.str(R.string.dev_sync_done_toast, pulled, exported))
-            val target = resolveDevTarget(games, "")
-            if (target != null) {
-                val refreshed = LibraryFileScanner.portFromPack(target.first.pack, paths.runtimes) ?: target.first
-                runGate(refreshed.pack, target.second, alreadySynced = true)
-            } else if (portedPacks.isEmpty()) {
-                toast(locale.str(R.string.dev_launch_no_target))
-            }
-        }
-    }
-
-    private fun resolveDevTarget(games: List<GameEntry>, titleId: String): Pair<Ported, String>? {
-        if (titleId.isNotEmpty()) {
-            val hit = games.firstOrNull { it.titleId.equals(titleId, ignoreCase = true) && it.pack != null }
-            return hit?.pack?.let { it to hit.label }
-        }
-        for (stagedId in DevSync.stagedTitleIds(DevSync.defaultDevRoot())) {
-            val hit = games.firstOrNull { it.titleId.equals(stagedId, ignoreCase = true) && it.pack != null }
-            if (hit?.pack != null) return hit.pack to hit.label
-        }
-        val portedOnly = games.filter { it.pack != null }
-        if (portedOnly.size == 1) {
-            val only = portedOnly.first()
-            return only.pack!! to only.label
-        }
-        return null
     }
 
     /**
      * 门放行的 START：占用检查（构建占用着流水线）→ 账本标记（fail-safe 断言住在这里）→ 把包交给
      * 游戏页。宿主的指纹检查与运行库重建都发生在游戏页自己的 prepare 里（旧版宿主在那儿就地重建）。
      */
-    private fun launchStart(ported: Ported, name: String, rebuild: Boolean = false, alreadySynced: Boolean = false, devReplay: Boolean = false) {
+    private fun launchStart(ported: Ported, name: String, rebuild: Boolean = false, config: String = "") {
         if (port.running) {
             toast(locale.str(R.string.runtime_busy))
             return
         }
-        if (devLaunching) return
-        if (!alreadySynced && prefs.bool(PrefsStore.DEV_AUTO_SYNC, true) &&
-            storageGranted() && DevSync.hasGameDevDir(ported.titleId)) {
-            devLaunching = true
-            lifecycleScope.launch {
-                try {
-                    val res = withContext(Dispatchers.IO) { DevSync.syncGame(ported, paths, this@MainActivity) }
-                    logDevSyncResult(res)
-                    val refreshed = LibraryFileScanner.portFromPack(ported.pack, paths.runtimes) ?: ported
-                    startPlayerNow(refreshed, name, rebuild, devReplay)
-                } finally {
-                    devLaunching = false
-                }
-            }
-            return
-        }
-        startPlayerNow(ported, name, rebuild, devReplay)
-    }
-
-    private fun startPlayerNow(ported: Ported, name: String, rebuild: Boolean, devReplay: Boolean = false) {
         prefs.put(PrefsStore.PLAYER_LAST_START, System.currentTimeMillis().toString())
         player.markLaunched(ported.titleId, name)   // 冷启动读回的身份（进程活着时它就是答案）
-        Player.run(this, ported, name, rebuild, devReplay) { ok ->
+        Player.run(this, ported, name, rebuild, config) { ok ->
             if (!ok) toast(locale.str(R.string.main_cannot_run_no_host, ported.pack.name) + "\n" + locale.str(R.string.runtime_play_failed))
         }
     }
@@ -670,16 +412,6 @@ class MainActivity : ComponentActivity() {
         envCheck.refresh()
         // 回到库页：卡片重扫一遍（游戏页的 prepare 会在背后升级包）
         library.rescan()
-        if (prefs.bool(PrefsStore.DEV_AUTO_SYNC, true) && onboarding.storageOk) {
-            val packs = library.games.mapNotNull { it.pack }.toMutableList()
-            val lastTid = player.currentTitleId()
-            if (lastTid.isNotEmpty() && packs.none { it.titleId.equals(lastTid, ignoreCase = true) }) {
-                resolvePortedByMemory(lastTid)?.let { packs.add(it) }
-            }
-            if (packs.isNotEmpty()) {
-                lifecycleScope.launch(Dispatchers.IO) { DevSync.exportAllOutputs(this@MainActivity, packs) }
-            }
-        }
         if (Build.VERSION.SDK_INT >= 30) {
             val started = prefs.str(PrefsStore.PLAYER_LAST_START).toLongOrNull() ?: 0L
             // 崩溃检测也问账本：processAlive() 是账本给全 app 的同步出口（账本之外没有第二处进程判断）
@@ -728,24 +460,10 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 手柄中心开着：手柄的键只进示波，不进库页（库页的按钮不该被手柄按到）。
-     * Back 不在这里管：面板自己收（Compose 的 BackHandler）。
+     * 手柄的键走界面导航：库页因此能用手柄选游戏、打开与关掉配置面板。
+     * Back 不在这里管：盖着的面板自己收（Compose 的 BackHandler）。
      */
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-        // 手柄中心开着：手柄设备的键只进示波，不进库页。
-        // 判据是「这个事件来自手柄设备」，不是「keyCode 是不是手柄键」：有的 ROM 会把
-        // 手柄的 B 键再发一个 BACK（小米就是这样），漏下去就把中心关了。
-        // 导航条与手势的 Back 不是手柄设备：它们照旧走（BackHandler 关中心）。
-        if (padCenterOpen && isGamepad(e.deviceId)) {
-            if (GamepadScan.devices.value.none { it.id == e.deviceId }) GamepadScan.refreshNow(this)
-            // 认上报方式时，这一下是「测量」，不是按键：不进示波
-            if (padController.probing) {
-                AppLog.line("pad: a key while the probe waits: device=${e.deviceId} scan=${e.scanCode} key=${e.keyCode}")
-            }
-            if (padController.probeKey(e.deviceId, e.scanCode, e.keyCode)) return true
-            PadTestInput.onKey(e) { deviceId, scan, key -> padController.resolveTarget(deviceId, scan, key) }
-            return true
-        }
         // 手柄的键 → 界面导航：库页因此能用手柄选游戏、打开与关掉配置面板。
         val nav = navKeyOf(e)
         if (nav != null) {
@@ -757,16 +475,10 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(e)
     }
 
-    /** 摇杆与扳机：中心开着的时候只进示波；中心关着的时候摇杆当方向键。 */
+    /** 摇杆当方向键：十字键帽优先，左摇杆兜底。边沿触发——推到底发一次，回中才能再走一步，
+     * 不然摇杆一推就一路走到底。扳机与肩键不参与导航。
+     */
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
-        if (padCenterOpen) {
-            val info = GamepadScan.devices.value.firstOrNull { it.id == e.deviceId }
-            val deadzone = info?.let { padController.deadzoneOf(it) } ?: PadCalibration.DEFAULT_DEADZONE
-            PadTestInput.onMotion(e, deadzone)
-            return true
-        }
-        // 摇杆当方向键：十字键帽优先，左摇杆兜底。边沿触发——推到底发一次，回中才能再走一步，
-        // 不然摇杆一推就一路走到底。扳机与肩键不参与导航。
         if (isGamepad(e.deviceId)) {
             // 两边各记各的边沿：帽子的方向与摇杆的方向不是一回事
             val hat = hatEdge.onAxis(
@@ -824,9 +536,6 @@ class MainActivity : ComponentActivity() {
         // 桌面快捷方式的点击（热启动这一条）
         if (intent.action == GameShortcuts.ACTION) {
             intent.getStringExtra(GameShortcuts.EXTRA_TITLE_ID)?.let { onShortcut(it) }
-        }
-        if (isDevLaunchIntent(intent)) {
-            handleDevLaunch(intent)
         }
     }
 
@@ -909,20 +618,16 @@ class MainActivity : ComponentActivity() {
 
     fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
-    /**
-     * 导出一局的攻关档案：打包器在环境里跑，zip 放进下载目录，再把玩家送到提 issue 的页面。
-     *
-     * 档案本身不动——导出是快照，导出完了还能继续往里记。
-     */
-    private fun exportGamespec(titleId: String) {
+    /** 导出这局用的构建包（配置档案包）：打包器在环境里跑，zip 放进下载目录，再把玩家送到提 issue 的页面 */
+    private fun exportBuildCore(titleId: String, configFolder: String) {
         lifecycleScope.launch {
-            exporter.export(this@MainActivity, titleId)
+            exporter.exportBuildCore(this@MainActivity, titleId, configFolder)
                 .onSuccess { target ->
-                    toast(locale.str(R.string.agent_gamespec_exported, target.name))
+                    toast(locale.str(R.string.lib_fix_package_exported, target.name))
                     openGamespecIssue(this@MainActivity)
                 }
                 .onFailure {
-                    toast(locale.str(R.string.agent_gamespec_export_failed, it.message.orEmpty()))
+                    toast(locale.str(R.string.lib_fix_package_export_failed, it.message.orEmpty()))
                 }
         }
     }

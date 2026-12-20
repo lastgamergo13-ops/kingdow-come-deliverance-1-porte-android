@@ -11,16 +11,13 @@ import android.os.Handler
 import android.os.IBinder
 import android.widget.Toast
 import androidx.core.content.ContextCompat
-import com.nx.android.BuildConfig
 import com.nx.android.appstate.LibraryOperationCoordinator
 import com.nx.android.appstate.PortState
 import com.nx.android.appstate.porting.PortCompletionCoordinator
 import com.nx.android.core.storage.AppPaths
 import com.nx.android.data.AppLocale
 import com.nx.android.data.AppLog
-import com.nx.android.data.DevSync
 import com.nx.android.data.PortRunner
-import com.nx.android.data.ProfilesPack
 import com.nx.android.domain.ALIAS_AUTO
 import com.nx.android.domain.GameConfig
 import com.nx.android.domain.GameIdentity
@@ -48,8 +45,8 @@ class PortService : Service() {
 
     companion object {
         const val CHANNEL = "nx2a_port"
-        const val ACTION_START = "${BuildConfig.APPLICATION_ID}.port.START"
-        const val ACTION_CANCEL = "${BuildConfig.APPLICATION_ID}.port.CANCEL"
+        const val ACTION_START = "com.nx.android.port.START"
+        const val ACTION_CANCEL = "com.nx.android.port.CANCEL"
         const val GAME = "game";
         const val KEYS = "keys"
         const val TOUCH = "touch";
@@ -60,6 +57,7 @@ class PortService : Service() {
         const val FIRMWARE = "firmware";
         const val MT = "mt";
         const val LOW_MEM = "lowmem"
+        const val BUILD_CORE = "buildcore"
         const val PACK_DIR = "packDir"
         // The Intent's extras: the port's parameters, handed over from the UI to the service
         // Intent 的 extra：移植的参数，从界面交到服务手里
@@ -74,6 +72,7 @@ class PortService : Service() {
             sharedFont: String = "", firmware: String = "", mtReplay: Boolean = false,
             packDir: String? = null,
             lowMem: Boolean = false,
+            buildCore: String = "",
         ) {
             val i = Intent(ctx, PortService::class.java)
                 .setAction(ACTION_START)
@@ -84,6 +83,7 @@ class PortService : Service() {
             if (firmware.isNotBlank()) i.putExtra(FIRMWARE, firmware)
             if (mtReplay) i.putExtra(MT, true)
             if (lowMem) i.putExtra(LOW_MEM, true)
+            if (buildCore.isNotBlank()) i.putExtra(BUILD_CORE, buildCore)
             if (!packDir.isNullOrBlank()) i.putExtra(PACK_DIR, packDir)
             ContextCompat.startForegroundService(ctx, i)
         }
@@ -174,11 +174,6 @@ class PortService : Service() {
         }
         val taskId = port.buildId
         startForeground(1, notification())
-        ProfilesPack.ensureBundled(this, File(paths.nxHome, "profiles"))
-        val devSynced = DevSync.syncStagedProfiles(paths.nxHome)
-        if (devSynced.isNotEmpty()) {
-            AppLog.line("[dev-sync] pre-port synced profiles: ${devSynced.joinToString(", ")}")
-        }
         val handler = Handler(mainLooper)
         lateinit var taskRunner: PortRunner
         taskRunner = PortRunner(environmentSetup, guestLauncher, locale::str, File(paths.files, "nx2a/port_exit.txt")) { line ->
@@ -197,7 +192,7 @@ class PortService : Service() {
                 intent.getIntExtra(ALIAS, ALIAS_AUTO),
                 intent.getStringExtra(FONT) ?: "", intent.getStringExtra(FIRMWARE) ?: "",
                 intent.getBooleanExtra(MT, false), intent.getStringExtra(PACK_DIR),
-                intent.getBooleanExtra(LOW_MEM, false),
+                intent.getBooleanExtra(LOW_MEM, false), intent.getStringExtra(BUILD_CORE) ?: "",
             ) {
                 handler.post {
                     if (runner === taskRunner) {

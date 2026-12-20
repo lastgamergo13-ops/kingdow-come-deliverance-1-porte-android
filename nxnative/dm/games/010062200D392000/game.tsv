@@ -1,0 +1,39 @@
+# Game profile of Dr Kawashima's Brain Training for Nintendo Switch (Korea) (Switch, base game v0)
+# Format: see dm/games/README.md
+# NintendoWare Bezel Engine on SDK 9.4.0 (modules main, subsdk0, subsdk1, sdk; subsdk1 carries the audio codec, silk_*). The RomFS is mostly Bezel
+# archives (Archive/*.nx.bea). Touch and handwriting input (the TegakiRecognition thread); languages ko, zh-Hant, zh-Hans.
+# Boot needed one host hook: nn::notification::GetNotificationSystemEvent at nnMain+0x148 — the SDK's wrapper walks the IApplicationFunctions proxy that
+# the host's no-op oe::Initialize never creates, and dereferenced null (sdk+0x28eeb0, x0=0); the host answers it with its notification queue event (hle_oe.c).
+
+# ---- Identity ----
+title_id	010062200D392000
+program_id	010062200D392000
+
+# ---- App ----
+name	Dr Kawashima's Brain Training for Nintendo Switch (Korea)
+ipa	BrainTraining.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v0	1.0.0	main=a9cc756f25299fced19c82fa38eb07bb	subsdk0=f92af17ed915be68a70ed0b46ed256cd	subsdk1=8bdabfabc6964cd9e55b7079659f51f1	sdk=014256a5d58180219805a7d05fba02e4
+package	v0
+shader_versions	v0
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 subsdk1 sdk
+romfs_marker	Archive/Permanent~01Boot.nx.bea
+zip_store	.bea:.bfstm:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/stream/=stream /Archive/=archive
+shader_note	Dr Kawashima's Brain Training shaders

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 import host_cc
+from cc_cache import compile_cached
 
 ROOT = Path(__file__).resolve().parents[1]
 TEX = ROOT / 'nxnative/dm/gfx/tex'
@@ -130,9 +131,9 @@ class DeswizzleFast(unittest.TestCase):
         cls.binary = c.with_suffix('.exe' if os.name == 'nt' else '')
         # UBSan where the compiler links it (not the Windows runner's MinGW): the fast paths' pointer steps stay in bounds
         sanitize = ['-fsanitize=undefined', '-fno-sanitize-recover=all'] if host_cc.ubsan() else []
-        subprocess.run(['cc', '-std=c11', '-O1', '-Wall', '-Werror', *sanitize, '-I', str(TEX), '-I', str(NVN),
-                        str(c), str(TEX / 'nvn_deswizzle.c'), str(NVN / 'nvn_tex.c'), '-o', str(cls.binary)],
-                       check=True, capture_output=True, text=True)
+        build = compile_cached('cc', ['-std=c11', '-O1', '-Wall', '-Werror', *sanitize, '-I', str(TEX), '-I', str(NVN)],
+                        (c, TEX / 'nvn_deswizzle.c', NVN / 'nvn_tex.c'), cls.binary)
+        assert build.returncode == 0, build.stderr
 
     def run_harness(self, fast, seed, count):
         env = {k: v for k, v in os.environ.items() if k != 'DM_MOVIE_FAST'}

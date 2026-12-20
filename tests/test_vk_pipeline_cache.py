@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from host_cc import ubsan
+from cc_cache import compile_cached
 
 ROOT = Path(__file__).resolve().parents[1]
 DM = ROOT / 'nxnative/dm'
@@ -160,10 +161,11 @@ int main(int argc,char **argv) {
         with tempfile.TemporaryDirectory(prefix='nx2a_pcache_') as tmp:
             path = Path(tmp); (path/'test.c').write_text(code)
             flags = ['-fsanitize=undefined', '-fno-sanitize-recover=all'] if ubsan() else []
-            subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-pthread',*flags,
-                            '-I'+str(DM/'third_party/vulkan-headers/include'),'-I'+str(DM/'android'),
-                            '-I'+str(DM/'android/compat/include'),str(path/'test.c'),str(DM/'android/compat/sha256.c'),
-                            '-o',str(path/'test')],check=True)
+            build = compile_cached('cc', ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers', '-pthread', *flags,
+                            '-I'+str(DM/'third_party/vulkan-headers/include'), '-I'+str(DM/'android'),
+                            '-I'+str(DM/'android/compat/include')],
+                            (path/'test.c', DM/'android/compat/sha256.c'), path/'test')
+            self.assertEqual(build.returncode, 0, build.stderr)
             subprocess.run([str(path/'test'),tmp,str(mode)],check=True)
             self.assertEqual(sorted(p.name for p in path.glob('vk_pipeline_cache.bin*')), ['vk_pipeline_cache.bin'])
 

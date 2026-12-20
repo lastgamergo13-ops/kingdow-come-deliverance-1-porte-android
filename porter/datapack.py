@@ -13,7 +13,6 @@
 # Big trees are hard links into the extraction when the volume allows, so the pack takes no extra space; the pack is rebuilt whole when anything in it changes.
 import json, os, shutil, time
 from pathlib import Path
-from porter.revision import PLAYER_API_REVISION
 
 from porter.upstream import settings_registry
 
@@ -42,7 +41,7 @@ def link_or_copy(src, dst, progress=None):
 
 def link_tree(src, dst, progress=None):   # (files, bytes)
     n = b = 0
-    for root, _, files in os.walk(src, followlinks=True):
+    for root, _, files in os.walk(src):
         for f in files:
             s = Path(root) / f
             link_or_copy(s, dst / s.relative_to(src), progress); n += 1; b += s.stat().st_size
@@ -50,7 +49,7 @@ def link_tree(src, dst, progress=None):   # (files, bytes)
 
 
 def tree_files(src):   # every file under a tree: the pack asks for their sizes before the copy, to report its own progress
-    return (Path(root) / f for root, _, files in os.walk(src, followlinks=True) for f in files)
+    return (Path(root) / f for root, _, files in os.walk(src) for f in files)
 
 
 def files_folder(package): return f'/sdcard/Android/data/{package}/files'
@@ -66,21 +65,22 @@ def part_key(d, part):
     import hashlib
     r = Path(d) / part
     if not r.is_dir(): return None
-    files = sorted((p.relative_to(r).as_posix(), p.stat().st_size) for p in tree_files(r))
+    files = sorted((p.relative_to(r).as_posix(), p.stat().st_size) for p in r.rglob('*') if p.is_file())
     h = hashlib.sha256(''.join(f'{rel}\t{size}\n' for rel, size in files).encode('utf-8')).hexdigest()
     return {'files': len(files), 'bytes': sum(s for _, s in files), 'key': h}
 
 
 def romfs_sizes(d):   # {path in the RomFS: size} of the pack in d, '/'-separated as the device lists them (install --romfs-at compares a folder on the device with it)
     r = Path(d) / ROMFS
-    return {p.relative_to(r).as_posix(): p.stat().st_size for p in tree_files(r)} if r.is_dir() else {}
+    return {p.relative_to(r).as_posix(): p.stat().st_size for p in r.rglob('*') if p.is_file()} if r.is_dir() else {}
 
 
-def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, sysdata=None, language='en-US', package=None, env=(), settings=None, files=None, text=None,
-          host=None, icon=None, drivers=None, profile_h=None, no_lsfg=None, pack_base=None, romfs_at=None, progress=None):
+def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, sysdata=None, language='en-US', languages=(), package=None, env=(), settings=None, files=None, text=None,
+          icon=None, drivers=None, profile_h=None, pack_base=None, romfs_at=None, exe=None, progress=None, built_from=None):
     """Write the pack to dst (replacing it). profile: the AndroidProfile; package: the app's, when not the profile's; env: more env.txt rows, after the profile's; settings: settings.txt values over the profile's;
+    languages: supported Switch language codes from the NACP when language is 'system';
     files: {name in the pack: source} (the 60 fps memory writes, fpslock.tsv; the button-icon font; subfolders for the app's mode: host/, drivers/, overlay/, icon.png);
-    text: {name in the pack: its text} (the launcher's lists: languages.txt, drivers.txt); host/icon/drivers: the app's artifacts, named in the manifest;
+    text: {name in the pack: its text} (the launcher's lists: languages.txt, drivers.txt); icon/drivers: the app's artifacts, named in the manifest;
     pack_base: where the pack lives on the device (the app's mode carries it in its own folder; else the app's files folder); profile_h: sha256 of the game_profile.h the host was built with (porter host);
     romfs_at: a folder on the device that holds the game's RomFS (the app's mode: the build folder's own RomFS). The pack does not carry the RomFS then: its env.txt says where the host reads it from,
     and the manifest says the same, so the app knows the pack needs that folder.
@@ -118,8 +118,13 @@ def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, 
     for name, body in (text or {}).items():
         (tmp / name).write_text(body, encoding='utf-8', newline='\n'); n += 1
         b += len(body.encode('utf-8')); tick(len(body.encode('utf-8')), 'the lists')
+    if exe and (tmp / exe).is_file():
+        (tmp / exe).chmod(0o755)   # the launcher runs it: copyfile above copies the bytes only, so the mode is set here
     base = pack_base or str(dst)   # where the pack lives on the device: its own folder (the app's mode); the PC tool's install puts it in the app's files folder
-    rows = [f'DM_LANG={language}']
+    rows = [f'# Written by nx2android\'s porter for {profile.name} ({profile.id}); KEY=VALUE per line, read by the app at launch',
+            f'DM_LANG={language}']
+    if language == 'system' and languages:
+        rows.append('DM_LANG_SUPPORTED=' + ' '.join(languages))
     if romfs_at: rows.append(f'DM_ROMFS={romfs_at}')   # the game's RomFS is read from there, not from the pack (the app's mode: the build folder's own)
     if aoc: rows.append(f'DM_AOC_DIR={base}/aoc')   # the pack's own folder
     if sysdata: rows.append(f'DM_SYSDATA={base}/sysdata')
@@ -127,29 +132,27 @@ def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, 
     if bad := settings_registry.check_env(rows, ('profile', 'porter'), 'env.txt '): raise ValueError('; '.join(bad))   # nxnative/dm/settings.tsv
     (tmp / 'env.txt').write_text('\n'.join(rows) + '\n', encoding='utf-8', newline='\n')
     if sets := {**profile.settings, **(settings or {})}: (tmp / 'settings.txt').write_text(''.join(f'{k}={v}\n' for k, v in sets.items()), encoding='utf-8', newline='\n')
+    # The manifest says what the pack is: the game's identity, its version, what it needs. The rest is read where it
+    # belongs: the profile (status / graphics / lan — the pack carries it in profile/<title id>/), the runtime's own
+    # folder (the host: runtimes/<title id>/libdmhost.so, or host/libdmhost.so inside the pack), and the runtime's
+    # marker (where the game's files live: the RomFS is not in the pack).
     man = dict(title_id=profile.id, name=profile.name, package=package, version=version, display=display, language=language, requires=profile.requires,
-               status=profile.status,   # the profile's own state (playable / wip / boots / experimental): the app tells the player what to expect
-               graphics=profile.graphics, lan=profile.lan,   # what the game needs: its graphics API, and whether it plays over the local network
                files=n, bytes=b, dlc=sorted(int(p.name) for p in aoc.iterdir() if p.is_dir() and p.name.isdigit()) if aoc else [],
                sysdata=sorted(p.name for p in sysdata.iterdir() if p.is_dir()) if sysdata else [], made=time.strftime('%Y-%m-%d %H:%M:%S'))
-    if host: man['host'] = host         # the app's mode: the game's host (libdmplay.so) in the pack, the app copies it into its private folder to run the game
     if icon: man['icon'] = icon
     if drivers: man['drivers'] = list(drivers)
+    if exe: man['exe'] = exe   # the Linux line's own executable in the pack (host/dmhost), which the launcher runs
     if profile_h: man['profile_h'] = profile_h
-    if no_lsfg is not None: man['no_lsfg'] = bool(no_lsfg)   # the runtime build's lsfg switch: part of the build fingerprint
-    if romfs_at: man['romfs_at'] = romfs_at   # the folder the RomFS is read from: the pack does not carry it, so the app checks that folder before the game runs
-    man['player_api_revision'] = PLAYER_API_REVISION   # the runtime interface the pack was built against: the app rebuilds the runtime when its own revision differs
+    # the build config the pack was built from ({kind: config, folder, title, digest, at} or {kind: main}):
+    # a rebuild compiles with that config again, not whatever happens to be selected later
+    if built_from: man['built_from'] = built_from
     if parts := {p: k for p in SEEDABLE if (k := part_key(tmp, p))}: man['parts'] = parts   # the content keys install's seeding compares
     (tmp / MANIFEST).write_text(json.dumps(man, indent=2), encoding='utf-8')
-    # the exported saves (the player's backups) and runtime-captured shaders are not the build's own: preserve them across the full pack rebuild
+    # the exported saves (the player's backups) are not the build's own: the pack is rebuilt whole, so they are put aside and put back
     keep = dst.with_name(dst.name + '.saves-keep')
-    keep_cap = dst.with_name(dst.name + '.captures-keep')
     shutil.rmtree(keep, ignore_errors=True)
-    shutil.rmtree(keep_cap, ignore_errors=True)
     exported = dst / 'saves'
-    captured = dst / 'captured_shaders'
     if exported.is_dir(): shutil.move(str(exported), str(keep))
-    if captured.is_dir(): shutil.move(str(captured), str(keep_cap))
     shutil.rmtree(dst, ignore_errors=True)   # the pack of the last port: it may be gone already (the player deleted it), and the files it holds are the build's own (hard links)
     for i in range(20):   # Windows: a folder just removed can stay delete-pending while another process (an indexer, a virus scan) holds it, and the rename is refused meanwhile
         try: tmp.rename(dst); break
@@ -158,10 +161,7 @@ def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, 
             time.sleep(0.5)
     if keep.is_dir():
         shutil.move(str(keep), str(dst / 'saves'))   # the backups are back where the save manager looks for them
-    if keep_cap.is_dir():
-        shutil.move(str(keep_cap), str(dst / 'captured_shaders'))
     shutil.rmtree(keep, ignore_errors=True)
-    shutil.rmtree(keep_cap, ignore_errors=True)
     return man
 
 

@@ -57,12 +57,15 @@ object Gamespec {
         kind: String,
         detail: String = "",
         at: Long = System.currentTimeMillis(),
+        config: String = "",
     ) {
         if (titleId.isBlank()) return
         val line = JSONObject().apply {
             put("ts", at)
             put("kind", kind)
             if (detail.isNotBlank()) put("detail", detail.take(300))
+            // 重建与启动类事件记下当时所用的构建配置（标题，或 main）：「这局是用哪份代码跑的」查得到
+            if (config.isNotBlank()) put("config", config.take(120))
         }.toString()
         runCatching {
             val dir = dir(nxHome, titleId)
@@ -152,6 +155,19 @@ object Gamespec {
         if (!spec.isFile) return null
         val text = runCatching { spec.readText() }.getOrNull() ?: return null
         return latestTimelineOf(text)
+    }
+
+    /**
+     * 一局有没有档案（玩家-facing 的 AI 修复包）：游戏管理页的下拉按它显隐。
+     *
+     * app 只读不写：有档案就是「这一局攻关过」，没有就是没攻关过。
+     */
+    class Presence(private val nxHome: File) {
+        fun has(titleId: String): Boolean {
+            if (titleId.isBlank()) return false
+            val dir = dir(nxHome, titleId)
+            return dir.isDirectory && File(dir, SPEC_FILE).isFile
+        }
     }
 
     /** 正文时间线上的最后一行（没有就是没有）。 */

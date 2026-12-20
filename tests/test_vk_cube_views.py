@@ -1,5 +1,6 @@
 """Cube requests reject incompatible backing images before the descriptor fallback."""
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import tempfile
@@ -48,7 +49,7 @@ static void capture_red(const char *fmt, ...) {
         code += between(header, 'typedef struct __attribute__((packed)) { uint8_t kind, desc, dim, flags;', '_Static_assert(sizeof(dmsv_bind)')
         code += r'''
 static struct { VkDevice dev; VkPhysicalDevice pd; } V;
-static uint64_t g_tex_gen=1, g_set_epoch=1, g_x_logfs;
+static uint64_t g_wseq, g_tex_gen=1, g_set_epoch=1, g_x_logfs;
 static int g_var_now, g_tracing;
 static struct { struct { uint64_t key; } *sh[2]; } S;
 static vkimg_t image;
@@ -62,7 +63,6 @@ static const vkfmt_t format = {.vk=VK_FORMAT_R8G8B8A8_UNORM, .kind=1, .bpb=4};
 static const vkfmt_t *vk_fmt(int f) { (void)f; return &format; }
 static vkimg_t *vk_tex(const tex_t *t) { (void)t; return &image; }
 static void alias_check(vkimg_t *im) { (void)im; }
-static void vk_tex_wrote(vkimg_t *im) { (void)im; }
 // gfx_vk.h declares this; vk_tex_view calls it before its definition
 VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arrayed, int as_attachment, vkimg_t **img_out, VkFormat vfmt);
 static void vk_watch(const vkimg_t *im, const char *s) { (void)im; (void)s; }
@@ -85,6 +85,10 @@ static VkImageView vk_dummy_view(int dim, int arr, int ms, int storage, int is_i
     ++dummy_calls; dummy_dim=dim; dummy_arr=arr; dummy_ms=ms; dummy_storage=storage; dummy_int=is_int;
     return dummy;
 }
+enum { FB_MAX = 32 };
+typedef struct { vkimg_t *im; uint32_t lv0, nlv, ly0, nly; int storage; } fbimg_t;
+__attribute__((unused)) static fbimg_t g_fbimg[3][FB_MAX]; __attribute__((unused)) static int g_fbn[3], g_coll_st = -1, g_fb_redirect;
+__attribute__((unused)) static int fb_copy_on(void) { return 0; }
 '''
         code += between(tex, 'static VkImageAspectFlags aspect_of(', '// ---------------- images')
         code += between(tex, 'static unsigned layers_of(', '// storage key:')
@@ -129,7 +133,20 @@ static void accepted(int arr, unsigned base, unsigned count) {
     assert(vk_tex_view(&texture,has_subview?&subview:NULL,3,arr,0,NULL)==saved && view_calls==calls);
 }
 int main(int argc, char **argv) {
-    (void)argv;
+    if (argc>1 && !strcmp(argv[1],"widen")) {
+        // DM_VK_CUBE_WIDEN (game profile switch): a cube read through fewer than six faces of a
+        // cube-compatible image takes the whole cube holding its first face (Pokemon Sword/Shield's probe).
+        // The harness runs this mode with DM_VK_CUBE_WIDEN=1 in the environment (setenv is not ISO C).
+        assert(getenv("DM_VK_CUBE_WIDEN") && !strcmp(getenv("DM_VK_CUBE_WIDEN"),"1"));
+        reset(4,16,16,6,1); has_subview=1; subview=(view_t){.set_layers=1,.min_layer=0,.nlayers=1}; accepted(0,0,6);
+        reset(4,16,16,12,1); has_subview=1; subview=(view_t){.set_layers=1,.min_layer=7,.nlayers=1}; accepted(0,6,6);
+        reset(4,16,16,12,1); has_subview=1; subview=(view_t){.set_layers=1,.min_layer=6,.nlayers=5}; accepted(1,6,6);
+        reset(4,16,16,12,1); has_subview=1; subview=(view_t){.set_layers=1,.min_layer=2,.nlayers=1}; accepted(1,0,12);
+        // still refused without the creation flag or six layers
+        reset(4,16,16,12,1); image.cflags&=~VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT; has_subview=1; subview=(view_t){.set_layers=1,.min_layer=0,.nlayers=1}; rejected(0);
+        reset(4,16,16,5,1); has_subview=1; subview=(view_t){.set_layers=1,.min_layer=0,.nlayers=1}; rejected(0);
+        vk_tex_view_drop_all(&image); free(g_views.keys); free(g_views.vals); return 0;
+    }
     if (argc>1) {
         reset(4,16,16,7,1); accepted(0,0,6);
         reset(4,16,16,8,1); has_subview=1; subview=(view_t){.set_layers=1,.min_layer=2,.nlayers=6}; accepted(0,2,6);
@@ -178,9 +195,10 @@ int main(int argc, char **argv) {
         with tempfile.TemporaryDirectory() as folder:
             src=Path(folder)/'cube.c';src.write_text(code, encoding='utf-8');binary=Path(folder)/'cube'
             subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-I',str(ROOT),'-I',str(ROOT/'nxnative/dm/gfx/nvn/include'),'-I',str(ROOT/'nxnative/dm/third_party/vulkan-headers/include'),str(src),'-o',str(binary),'-pthread'],check=True)
-            for mode in ([], ['non-multiple-layers']):
+            for mode in ([], ['non-multiple-layers'], ['widen']):
                 with self.subTest(mode=mode):
-                    result=subprocess.run([str(binary), *mode],capture_output=True,text=True)
+                    env=dict(os.environ, DM_VK_CUBE_WIDEN='1') if mode==['widen'] else {k:v for k,v in os.environ.items() if k!='DM_VK_CUBE_WIDEN'}
+                    result=subprocess.run([str(binary), *mode],capture_output=True,text=True,env=env)
                     self.assertEqual(result.returncode,0,result.stderr)
 
 

@@ -158,11 +158,11 @@ static int64_t mavc_picture_time(mavc *a, int64_t cpts) {
 }
 
 mavc *mavc_new(void) { mavc *a = calloc(1, sizeof *a); if (!a) die("movie: AVC decoder allocation failed"); a->last_in = a->last_game = INT64_MIN; return a; }
-static void close_codec(mavc *a) { if (a->mc) { AMediaCodec_stop(a->mc); AMediaCodec_delete(a->mc); a->mc = NULL; } a->nin = a->nout = 0; a->eos_sent = 0; a->last_in = a->last_game = INT64_MIN; a->npmap = 0; }
+static void close_codec(mavc *a) { if (a->mc) { AMediaCodec_stop(a->mc); AMediaCodec_delete(a->mc); a->mc = NULL; } a->nin = a->nout = 0; a->eos_sent = 0; a->last_in = a->last_game = INT64_MIN; a->npmap = 0; a->synth = 0; }
 void mavc_drop(mavc *a) {
     for (int i = 0; i < a->nq; i++) free(a->q[i].nv12);
     a->nq = 0;
-    if (a->mc) { AMediaCodec_flush(a->mc); a->nin = a->nout = 0; a->eos_sent = 0; a->last_in = a->last_game = INT64_MIN; a->npmap = 0; }   // a seek: pictures in the codec belong to the old position
+    if (a->mc) { AMediaCodec_flush(a->mc); a->nin = a->nout = 0; a->eos_sent = 0; a->last_in = a->last_game = INT64_MIN; a->npmap = 0; a->synth = 0; }   // a seek: pictures in the codec belong to the old position; the timestamp remapping and the made-up-time flag belong to the old position too
 }
 void mavc_free(mavc *a) { if (!a) return; mavc_drop(a); close_codec(a); free(a->au); free(a); }
 int mavc_queued(const mavc *a) { return a->nq; }

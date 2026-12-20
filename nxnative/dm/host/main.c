@@ -6,6 +6,8 @@
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <sys/stat.h>
 void probe_install(void); void hid_keys_init(void); void stubs_report(void); void crash_install(void); void guest_thread_init(void); uint32_t svc_thread_main_init(void);
 typedef void (*fn0)(void); typedef void (*fn2)(uint64_t, uint64_t); typedef void (*fnp)(void *);
 static void *req(const char *n){ void *p=guest_sym(n); if(!p) die("missing symbol %s", n); return p; }
@@ -62,8 +64,74 @@ static uint64_t proc_start_mono_ns(void) {
 static pthread_key_t g_race_keys[512];
 static unsigned g_race_n, g_race_want;
 static void *keyrace_thread(void *unused);
+#ifdef DM_LINUX
+// A default: a value that is already in the environment and not empty wins; an empty one counts as unset (the host reads an
+// empty DM_* as "not set" everywhere, and setenv with overwrite 0 would keep the empty string and quietly drop the default)
+static void set_default(const char *k, const char *v) { const char *e = getenv(k); if (!(e && *e)) setenv(k, v, 1); }
+static int is_set(const char *k) { const char *e = getenv(k); return e && *e; }
+// The linux line has no app to apply the data pack's env.txt (the Android app reads it before it loads the host): KEY=VALUE rows, '#' comments.
+// A variable that is already set in the environment wins, so a runner can still override a row.
+static void pack_env_apply(const char *dir) {
+    char path[1024]; snprintf(path, sizeof path, "%s/env.txt", dir);
+    FILE *f = fopen(path, "r");
+    if (!f) { LOG("[RED] %s: the data pack's env.txt cannot be read (DM_ROMFS and the shared fonts come from it)", path); return; }
+    char line[4096]; unsigned n = 0;
+    while (fgets(line, sizeof line, f)) {
+        char *s = line; while (*s == ' ' || *s == '\t') s++;
+        if (*s == '#' || *s == '\n' || !*s) continue;
+        s[strcspn(s, "\r\n")] = 0;
+        char *eq = strchr(s, '=');
+        if (!eq || eq == s) continue;
+        *eq = 0;
+        if (!is_set(s)) { setenv(s, eq + 1, 1); n++; }
+        else if (strcmp(s, "DM_LANG")) LOG("env.txt %s: already set in the environment, the environment wins", s);
+    }
+    fclose(f);
+    LOG("env.txt: %u rows applied from %s", n, path);
+}
+static int dir_has_files(const char *d) {
+    DIR *dp = opendir(d); if (!dp) return 0;
+    struct dirent *e; int found = 0;
+    while ((e = readdir(dp))) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) { found = 1; break; }
+    closedir(dp); return found;
+}
+// The save and the scratch folder: the Android app sets DM_SAVE / DM_TEMP to its own; the linux line has no app, so they
+// default to the game's own folder (the pack moves with its save). A value from the environment or env.txt wins.
+static void dirs_default(const char *root) {
+    static char save[1024], temp[1024];
+    snprintf(save, sizeof save, "%s/save", root); snprintf(temp, sizeof temp, "%s/temp", root);
+    if (!is_set("DM_SAVE") || !is_set("DM_TEMP")) { mkdir(save, 0755); mkdir(temp, 0755); }
+    if (!is_set("DM_SAVE")) { set_default("DM_SAVE", save); LOG("save: %s", save); }
+    if (!is_set("DM_TEMP")) { set_default("DM_TEMP", temp); LOG("temp: %s", temp); }
+}
+// Where the game's files are, checked before anything reads them: DM_ROMFS as set (the environment, or the pack's env.txt row that points at the port's
+// extracted RomFS), else the pack's own RomFS/ or romfs/. A folder without files is a setup error the game cannot recover from -- it reads its
+// configuration from there (Mario vs. Donkey Kong sizes its heaps from /System/HeapSize and crashes in its first engine allocation without it)
+static void romfs_check(const char *dir) {
+    const char *r = getenv("DM_ROMFS");
+    if (!is_set("DM_ROMFS")) {
+        static char buf[1024];
+        for (int k = 0; k < 2 && !is_set("DM_ROMFS"); k++) {
+            snprintf(buf, sizeof buf, "%s/%s", dir, k ? "romfs" : "RomFS");
+            if (dir_has_files(buf)) { set_default("DM_ROMFS", buf); r = buf; }
+        }
+        r = getenv("DM_ROMFS");
+    }
+    if (r && *r) {
+        if (!dir_has_files(r)) die("[RED] DM_ROMFS=%s: not a folder with files. The game reads its data from there: point it at the port's extracted RomFS (work/<title ID>_build/extract/<version>/RomFS)", r);
+        LOG("RomFS: %s", r);
+    } else LOG("[RED] no RomFS: neither DM_ROMFS nor %s/RomFS holds files (a game without a RomFS of its own goes on; another one misses its data)", dir);
+}
+#endif
+
 static void host_preload(int argc, char **argv) {
     g_t0_ns = proc_start_mono_ns();
+#ifdef DM_LINUX
+    // argv[1] is the module folder; the data pack's root is DM_ROOT (the launcher sets it), and env.txt lives there
+    { const char *root = getenv("DM_ROOT");
+      if (root && *root) { pack_env_apply(root); romfs_check(root); dirs_default(root); }
+      else LOG("[RED] DM_ROOT is not set: the data pack's env.txt (DM_ROMFS, the shared fonts) is not applied"); }
+#endif
     flags_init();
     if (argc < 2) die("usage: dmhost <dir> [mod...] [-- game arguments...]");
     // Time zone: the game converts absolute time to local time along two paths, both ending in the host libc -- nn::time::ToCalendarTime (hle_time.c, localtime_r) and the guest libc's
@@ -108,7 +176,6 @@ static void host_preload(int argc, char **argv) {
     if (g_flag.bootprof) LOG("① breakdown (after loading): probes / keys %.1f ms, stub report %.1f ms", (tb - ta) / 1e6, (now_ns() - tb) / 1e6);
     { void loader_hash_log(void); loader_hash_log(); }   // DM_LOADHASH=1: address-independent hash of the load result (loader.c)
     { void dm_ue_malloc_install(void); dm_ue_malloc_install(); }   // Unreal's allocator on a host malloc zone, for the builds whose constructor call is cut (hle_uemalloc.c)
-    dm_cheats_init();   // the Atmosphère-format cheats of this build, from the folder the app named (hle_cheats.c)
 }
 static struct { int argc; char **argv; pthread_t th; _Atomic int started; } g_pre;
 static void *preload_thread(void *a) { (void)a; host_preload(g_pre.argc, g_pre.argv); return NULL; }

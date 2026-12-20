@@ -66,10 +66,35 @@ enum class GameProfileStatus {
     }
 }
 
+/** One read of a game file: the porter's report, or why there is none. */
+sealed interface GameRead {
+    /** The porter's report. */
+    data class Report(val info: GameInfo) : GameRead
+
+    /**
+     * The read failed. [message] is the porter's own words (the `{"error": …}` report or the output's
+     * last line), shown as it is; it is empty when the read gave nothing to show (the screen says so).
+     */
+    data class Failed(val message: String, val kind: Kind = Kind.PORTER) : GameRead {
+        /** The failure is one prod.keys would fix (the porter names it or the title ID it could not read). */
+        val mentionsKeys: Boolean
+            get() = message.contains("prod.keys", ignoreCase = true) || message.contains("title ID", ignoreCase = true)
+    }
+
+    /** What kind of failure it was: the porter answered, or there was no porter answer at all. */
+    enum class Kind { PORTER, ENV_NOT_READY, TIMEOUT, NO_ANSWER }
+}
+
 /** Reads what a game file holds. The app's own reading of it is the porter's. */
 interface GameInspector {
-    /** What the file holds and whether it can be ported; null when the file could not be read at all. */
-    suspend fun inspect(gameFile: String, keys: String): GameInfo?
+    /**
+     * What the file holds and whether it can be ported, or why that could not be read.
+     *
+     * [config] is the build core the answer should reflect (a configs/ folder name, "" = main):
+     * a config carries the game's profile in its profile/ folder, so the adapted verdict changes
+     * with it - the read looks the profile up in the tree as the build would see it.
+     */
+    suspend fun inspect(gameFile: String, keys: String, config: String = ""): GameRead
 }
 
 /**
@@ -87,29 +112,30 @@ object BuildOptions {
  * The porter's report, read out of the guest's output.
  *
  * The tool writes its report to stdout and everything else (a warning, a traceback) around it, so the JSON
- * document is taken out of the text. A report that says it failed (`{"error": …}`) is no report: null comes back.
+ * document is taken out of the text. A report that says it failed (`{"error": …}`) comes back as that failure,
+ * with the porter's message; output with no JSON document at all is a failure carrying the output's last line.
  */
 object GameInfoJson {
 
-    fun decode(output: String): GameInfo? {
+    fun decode(output: String): GameRead {
         val text = output.trim()
         // the report is printed indented, so its opening brace is the last one at the start of a line
         val start = text.lastIndexOf("\n{").let { if (it >= 0) it + 1 else text.indexOf('{') }
         val end = text.lastIndexOf('}')
-        if (start < 0 || end <= start) return null
-        val json = try {
+        val json = if (start < 0 || end <= start) null else try {
             JSONObject(text.substring(start, end + 1))
         } catch (e: Exception) {
-            return null
+            null
         }
-        if (json.has("error")) return null
+        if (json == null) return GameRead.Failed(lastLine(text), GameRead.Kind.NO_ANSWER)
+        if (json.has("error")) return GameRead.Failed(json.text("error"))
         val android = json.optJSONObject("android")
         val status = when {
             android != null -> GameProfileStatus.of(android.text("status"))
             json.text("profile").isNotEmpty() -> GameProfileStatus.IOS_ONLY
             else -> GameProfileStatus.UNSUPPORTED
         }
-        return GameInfo(
+        return GameRead.Report(GameInfo(
             titleId = json.text("title_id"),
             name = json.text("name"),
             status = status,
@@ -120,8 +146,12 @@ object GameInfoJson {
             updates = json.files("updates"),
             dlc = json.files("dlc"),
             packVersion = json.text("pack"),
-        )
+        ))
     }
+
+    /** The output's last non-blank line (a traceback's exception line), trimmed and bounded for the screen. */
+    private fun lastLine(text: String): String =
+        text.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() }.orEmpty().take(200)
 
     /** The files of one array of the report: each with its name, its version and the subfolder it was found in. */
     private fun JSONObject.files(name: String): List<GameFile> {

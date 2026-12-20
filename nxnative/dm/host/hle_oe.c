@@ -78,6 +78,9 @@ void dm_focus_set(int st) {
 }
 static int opmode(void) { return dm_opmode(); }
 
+// The SDK's backlight calls dereference am's absent CommonStateGetter (Super Smash Bros. Ultimate 13.0.5's My Music: sdk+0x32daa0, upstream nxnative #2224).
+HLE_FORCE("_ZN2nn2oe20SwitchLcdBacklightOnEv", "turn the handheld screen on (through am); the host has no Switch LCD", void, h_oe_LcdOn, void) {}
+HLE_FORCE("_ZN2nn2oe21SwitchLcdBacklightOffEv", "turn the handheld screen off (through am); the host has no Switch LCD", void, h_oe_LcdOff, void) {}
 // Screenshot / video recording switches: the host has no system screenshot service, no-op
 HLE_FORCE("_ZN2nn2oe17FinishStartupLogoEv", "dismiss the system boot screen (through the am application proxy); the host has no boot screen", void, h_oe_FinishLogo, void) {}   // Metroid Dread calls it at main+0xadfed0
 HLE_FORCE("_ZN2nn2oe44SetUserInactivityDetectionTimeExtendedUnsafeEb", "auto screen-off time on inactivity (through am); the host does not turn the screen off", void, h_oe_InactivityExt, int on) { (void)on; }
@@ -134,8 +137,32 @@ HLE_FORCE("_ZN2nn2oe18GetPerformanceModeEv", "performance mode query; same as th
 static unsigned char g_cpu_oc;
 HLE_FORCE("_ZN2nn2oe21IsCpuOverclockEnabledEv", "CPU overclock state (through apm): what SetCpuOverclockEnabled set, off at start", unsigned, h_oe_CpuOc, void) { return g_cpu_oc; }
 HLE_FORCE("_ZN2nn2oe22SetCpuOverclockEnabledEb", "CPU overclock switch (through apm); the host does not scale clocks", void, h_oe_SetCpuOc, unsigned on) { g_cpu_oc = on & 0xff; }
-HLE_FORCE("_ZN2nn2oe27GetDefaultDisplayResolutionEPiS1_", "default display resolution: 1920x1080 docked, 1280x720 handheld", void, h_oe_DefRes, int *w, int *h) {
-    int con = opmode() == 1; if (w) *w = con ? 1920 : 1280; if (h) *h = con ? 1080 : 720;
+// The default display resolution is the TV's (1080p docked) or the panel's (720p handheld) and only changes with the operation mode.
+// DM_DISPLAY_SIZE=<w>x<h> (env.txt row) reshapes it to the device's real aspect at the mode's height (a 2400x1080 phone:
+// 2400x1080 docked, 1600x720 handheld), so a game that builds its views from this query draws at the screen's shape and
+// fills it with no black bars. unset or a 16:9 row: the game as shipped. The game reads the resolution at its start; a
+// malformed row is refused with a [RED] line and the console's size is kept.
+static void oe_default_display_size(int con, int *w, int *h) {
+    int mh = con ? 1080 : 720;
+    if (w) *w = con ? 1920 : 1280;
+    if (h) *h = mh;
+    const char *e = getenv("DM_DISPLAY_SIZE");
+    if (!e || !*e) return;
+    int ew = 0, eh = 0; char tail = 0;
+    int n = sscanf(e, "%dx%d %c", &ew, &eh, &tail);
+    if ((n != 2 && !(n == 3 && (tail == ' ' || tail == '\t' || tail == '\r' || tail == '\n'))) || ew < 64 || ew > 16384 || eh < 64 || eh > 8640) {
+        LOG("[RED] DM_DISPLAY_SIZE=%s: want <w>x<h> (64..16384, 64..8640); the game keeps the console's size", e);
+        return;
+    }
+    if ((long long)ew * 9 == (long long)eh * 16) return;   // 16:9: the game as shipped
+    int mw = (int)(((long long)mh * ew + eh / 2) / eh);    // the mode's height at the row's aspect, rounded
+    if (w) *w = mw;
+    static int said;
+    if (!said) { said = 1; LOG("oe::GetDefaultDisplayResolution reports %dx%d (%s, shape %.4f of DM_DISPLAY_SIZE=%s)", mw, mh,
+        con ? "docked" : "handheld", (double)ew / eh, e); }
+}
+HLE_FORCE("_ZN2nn2oe27GetDefaultDisplayResolutionEPiS1_", "default display resolution: 1920x1080 docked, 1280x720 handheld; DM_DISPLAY_SIZE=<w>x<h> reshapes it to the screen's aspect", void, h_oe_DefRes, int *w, int *h) {
+    oe_default_display_size(opmode() == 1, w, h);
 }
 HLE_FORCE("_ZN2nn2oe38GetDefaultDisplayResolutionChangeEventEPNS_2os11SystemEventE", "default display resolution change event: bound, never signaled (the operation mode notification carries the change)",
           void, h_oe_DefResEv, void *ev) { hle_bind_system_event(ev, 0); }
@@ -214,6 +241,12 @@ HLE_FORCE("_ZN2nn2oe27GetNotificationMessageEventEv", "notification event: the h
     if (!atomic_load(&g_mq_ev_on)) { hle_bind_system_event(g_mq_ev, 1); atomic_store(&g_mq_ev_on, 1); mq_ev_sync(); }   // bound on the game's thread (it runs SDK code)
     return g_mq_ev;
 }
+// nn::notification::GetNotificationSystemEvent: the IApplicationFunctions route to the same notification event
+// (the SDK's wrapper calls the applet proxy's vtable slot 0x178). The host's oe::Initialize is a no-op and
+// creates no am proxies, so the wrapper dereferenced the null proxy and died at boot (Brain Training 1.0.0,
+// SDK 9.4.0, Bezel engine: nnMain+0x148 → main+0xaf090 → sdk+0x28eeb0, x0=0). Same event as
+// oe::GetNotificationMessageEvent.
+HLE_FORCE("_ZN2nn12notification26GetNotificationSystemEventEv", "notification event, the IApplicationFunctions route: the host queue's event (as oe::GetNotificationMessageEvent)", void *, h_oe_NotifySysEvent, void) { return h_oe_GetMsgEv(); }
 // bool arguments: Switch callers do not extend them, declared as unsigned and only the low 8 bits are looked at
 HLE_FORCE("_ZN2nn2oe28SetResumeNotificationEnabledEb", "resume notification switch; the host expresses resume as focus notification 15", void, h_oe_SetResumeNtf, unsigned on) { (void)on; }
 HLE_FORCE("_ZN2nn2oe42SetOperationModeChangedNotificationEnabledEb", "operation mode change notification switch", void, h_oe_SetOpModeNtf, unsigned on) { g_ntf_opmode = on & 0xff; }

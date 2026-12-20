@@ -1,13 +1,13 @@
-# Gera o APK do app Android (fase experimental).
+# Gera o APK do app Android (fase experimental), a partir do nx2arm (arm-quick) com as mudancas do KCD.
 # O APK fica somente como "Artefato" na pagina da execucao (aba Actions). Nada e publicado em Releases.
-# Antes da primeira vez, rode o workflow "Espelhar dependencias" (uma unica vez).
-# Roda a cada push na branch android ou manualmente (Actions > Android app > Run workflow).
+# Antes da primeira vez, rode o workflow "Espelhar dependencias" (uma unica vez; refaca se o nx2arm trocar o rootfs).
+# Roda a cada push na branch atualizacao-nx2arm ou manualmente (Actions > Android app > Run workflow).
 name: Android app
 
 on:
   workflow_dispatch:
   push:
-    branches: [android]
+    branches: [atualizacao-nx2arm]
 
 permissions:
   contents: read
@@ -45,14 +45,14 @@ jobs:
             packaging/android-apk/.cache/debs
             packaging/android-apk/.cache/nuget
             packaging/android-apk/.cache/pi-respack
-          key: nx2a-android-payload-v2
-      - name: Chave de assinatura (opcional)
+          key: nx2a-android-payload-v3
+      - name: Chave de assinatura
         run: |
           if [ -n "$NX2A_KEYSTORE_B64" ]; then
             echo "$NX2A_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/nx2android.keystore"
             echo "NX2A_KEYSTORE=$RUNNER_TEMP/nx2android.keystore" >> "$GITHUB_ENV"
           else
-            echo "::notice::sem chave propria: o APK usa a chave de teste do GitHub (serve para instalar e testar)"
+            echo "::warning::sem a chave fixa (secret NX2A_KEYSTORE_B64): o APK usa a chave de teste do GitHub"
           fi
         env:
           NX2A_KEYSTORE_B64: ${{ secrets.NX2A_KEYSTORE_B64 }}
@@ -60,7 +60,7 @@ jobs:
         run: |
           export DOTNET="$(which dotnet)"
           for t in 1 2; do
-            bash packaging/android-apk/build_apk.sh release && break
+            bash packaging/android-apk/build_apk.sh release --payload-ref HEAD --edge-ref HEAD && break
             [ "$t" = 2 ] && exit 1
             echo "::warning::tentativa $t falhou; esperando 60 s"; sleep 60
           done
@@ -74,7 +74,7 @@ jobs:
           path: android/app/build/outputs/apk/release/app-release.apk
           retention-days: 14
           if-no-files-found: error
-      - name: Pacote de perfis de jogos (opcional)
+      - name: Pacote de perfis de jogos (importar no app)
         continue-on-error: true
         run: ls -la packaging/android-apk/.cache/profiles/
       - uses: actions/upload-artifact@v7

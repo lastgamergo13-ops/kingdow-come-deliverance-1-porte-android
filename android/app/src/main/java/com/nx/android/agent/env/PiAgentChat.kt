@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -77,6 +78,21 @@ class PiAgentChat @Inject constructor(
         /** 一条 RPC 命令等回话的上限。 */
         const val RPC_TIMEOUT_MS = 8_000L
 
+        /**
+         * 压缩命令等回话的上限：摘要是模型真跑一轮（十几万 token 的输入），
+         * 普通命令那 8 秒远远不够。
+         */
+        const val COMPACT_TIMEOUT_MS = 180_000L
+
+        /**
+         * App 替引擎压缩的提前量：占用过了「窗口 − 这个数」还没被压缩，收尾时就主动压。
+         *
+         * 引擎自己的阈值是窗口 − 16384（reserveTokens）；这里取得更宽，引擎正常工作时
+         * 它先动手（轮中就压了），引擎没压上（旧包、估算偏晚）时 App 在轮收尾兜住——
+         * 长项目不该死在「新会话光读历史就爆满」上。
+         */
+        const val AUTO_COMPACT_MARGIN = 32_768L
+
         /** 新会话的标题：玩家第一句话的前几个字。 */
         const val TITLE_CHARS = 16
     }
@@ -89,6 +105,12 @@ class PiAgentChat @Inject constructor(
     /** 往引擎写命令的锁：两条命令不许交错的半行。 */
     private val writeLock = Any()
 
+    /**
+     * RPC 一问一答的锁：回话通道上每个等待者都可能读到别人的回话（读到就丢了），
+     * 所以同一时刻只许一笔 RPC 在等——后台的压缩与下一轮的 get_state 也排队。
+     */
+    private val rpcLock = kotlinx.coroutines.sync.Mutex()
+
     /** 请求号：命令与回话的关联标记。 */
     private var requestSeq: Long = 0L
 
@@ -99,9 +121,15 @@ class PiAgentChat @Inject constructor(
     /** 有一笔中止在途：下一轮开始前要等引擎确认它闲下来了。 */
     @Volatile private var abortPending: Boolean = false
 
+    /** 引擎进程刚重生过：它手里没有会话，发问之前要切回玩家那一局。 */
+    @Volatile private var respawned: Boolean = false
+
     /** The session's context occupancy and its model's window; live from the engine, zeroed on switch/new. */
     private var sessionTokens: Long = 0L
     private var sessionWindow: Long = 0L
+
+    /** 一笔压缩在途（手动的或兜底的）：同时只许一笔，按钮与兜底共用这个闸。 */
+    private val compacting = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** 这一局的累计用量：引擎那本账上的数（读历史时取一次，面板打开时再取一次）。 */
     @Volatile private var sessionUsage: AgentTokenUsage = AgentTokenUsage()
@@ -262,6 +290,12 @@ class PiAgentChat @Inject constructor(
             state.optJSONObject("data")?.optJSONObject("model")?.optLong("contextWindow")?.takeIf { it > 0 }
                 ?.let { sessionWindow = it }
         }
+        // 引擎的自动压缩默认是开的；被什么关掉了就替玩家开回来——主会话没有它，
+        // 长项目只剩「开新会话、把读历史的税再交一遍」这一条路
+        if (state.optJSONObject("data")?.optBoolean("autoCompactionEnabled", true) == false) {
+            Log.d(TAG, "engine auto-compaction is off: turning it back on")
+            writeCommand(JSONObject().put("type", "set_auto_compaction").put("enabled", true))
+        }
 
         val raw = rpc(JSONObject().put("type", "get_messages"))
             ?.optJSONObject("data")?.optJSONArray("messages")
@@ -306,18 +340,86 @@ class PiAgentChat @Inject constructor(
      * 一问一答式的 RPC：带上请求号写命令，从回话通道等那条回应（其余的行不归它管）。
      * 回话与事件走两条通道，所以读历史与跑一轮可以同时发生。
      */
-    private suspend fun rpc(cmd: JSONObject): JSONObject? {
+    private suspend fun rpc(cmd: JSONObject, timeoutMs: Long = RPC_TIMEOUT_MS): JSONObject? {
         val id = "rpc-${++requestSeq}"
         cmd.put("id", id)
         withContext(Dispatchers.IO) { writeCommand(cmd) }
         val replies = rpcBus ?: return null
-        return withTimeoutOrNull(RPC_TIMEOUT_MS) {
-            for (line in replies) {
-                val obj = runCatching { JSONObject(line) }.getOrNull() ?: continue
-                if (obj.optString("id") == id) return@withTimeoutOrNull obj
+        return rpcLock.withLock {
+            withTimeoutOrNull(timeoutMs) {
+                for (line in replies) {
+                    val obj = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                    if (obj.optString("id") == id) return@withTimeoutOrNull obj
+                }
+                null
             }
-            null
         }
+    }
+
+    /**
+     * 立刻压缩主会话：引擎把旧轮次摘要成一条，占用当场降下来。
+     *
+     * 压缩是引擎真跑一轮摘要（input 是整段旧历史），回话要等它写完——所以走自己的长超时。
+     * 压完把引擎报的当下占用写回：环上的数应该落下去，而不是停在压缩前。
+     */
+    override suspend fun compact(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (process?.isAlive != true) {
+            return@withContext Result.failure(IllegalStateException("引擎没有在跑"))
+        }
+        if (!compacting.compareAndSet(false, true)) {
+            return@withContext Result.failure(IllegalStateException("正在压缩"))
+        }
+        try {
+            val reply = rpc(JSONObject().put("type", "compact"), COMPACT_TIMEOUT_MS)
+                ?: return@withContext Result.failure(IllegalStateException("压缩没有回话"))
+            if (!reply.optBoolean("success")) {
+                return@withContext Result.failure(
+                    IllegalStateException(reply.optString("error").ifBlank { "压缩失败" }),
+                )
+            }
+            // 占用当场落下来：引擎报多少就是多少（摘要替掉了旧轮次）。
+            // 刚压完引擎的账本还没有新一轮，tokens 会报 0——那是「还没有读数」不是「空的」，
+            // 用压缩结果里的估算值，环不落在一个假的 0 上
+            val stats = rpc(JSONObject().put("type", "get_session_stats"))
+            val usage = stats?.optJSONObject("data")?.optJSONObject("contextUsage")
+            val tokens = usage?.optLong("tokens", 0L) ?: 0L
+            val window = usage?.optLong("contextWindow", 0L) ?: 0L
+            val estimated = reply.optJSONObject("data")?.optLong("estimatedTokensAfter", 0L) ?: 0L
+            val shown = if (tokens > 0) tokens else estimated
+            if (shown > 0) sessionTokens = shown
+            if (window > 0) sessionWindow = window
+            background.tryEmit(AgentEvent.UsageUpdated(sessionTokens, sessionWindow))
+            Result.success(Unit)
+        } finally {
+            compacting.set(false)
+        }
+    }
+
+    /**
+     * 一轮收尾后的兜底：占用逼近窗口而引擎还没压缩，App 替它压。
+     *
+     * 引擎自己的自动压缩在轮中触发（阈值窗口 − 16384）；它正常工作的话这里看到的占用
+     * 已经降过了，这个检查不会动手。它没工作时（旧引擎包、对中文的占用估算偏晚），
+     * 这就是主会话唯一的自救——不然下一轮从爆满山崖上直接掉下去。
+     */
+    private suspend fun maybeAutoCompact() {
+        if (sessionWindow <= 0 || compacting.get()) return
+        val stats = rpc(JSONObject().put("type", "get_session_stats")) ?: return
+        val usage = stats.optJSONObject("data")?.optJSONObject("contextUsage") ?: return
+        val tokens = usage.optLong("tokens", 0L)
+        val window = usage.optLong("contextWindow", 0L).takeIf { it > 0 } ?: sessionWindow
+        if (tokens <= 0 || window <= 0) return
+        // 引擎报的当下占用是真相（它若已压缩，这里看到的就是压后的数）：环跟上
+        sessionTokens = tokens
+        sessionWindow = window
+        background.tryEmit(AgentEvent.UsageUpdated(tokens, window))
+        // 小窗口的提前量按比例收（65K 的窗口留 32K 就永远压在半山腰）
+        val margin = minOf(AUTO_COMPACT_MARGIN, window / 4)
+        if (tokens <= window - margin) return
+        Log.d(TAG, "context at $tokens/$window after the turn: compacting")
+        // 压缩要跑一整轮摘要（最长 COMPACT_TIMEOUT_MS）：放后台，不挡 TurnDone；
+        // rpcLock 保证它与下一轮命令的回话不互相抢行
+        scope.launch { compact() }
     }
 
     override suspend fun send(userText: String): Flow<AgentEvent> = channelFlow {
@@ -328,6 +430,19 @@ class PiAgentChat @Inject constructor(
             ensureProcess(config)
         } catch (e: Exception) {
             send(AgentEvent.Failed(classify(e))); return@channelFlow
+        }
+        // The engine was just reborn (the player changed the model or the key, or it died): it
+        // holds no session, and the prompt below would open a new one — the player would lose
+        // the conversation (and the spawn results the interruption rules need) without a word.
+        // So it goes back to the player's own session first.
+        if (respawned) {
+            respawned = false
+            val back = sessionStore.activePath()?.takeIf { File(it).isFile }
+                ?: lastSessionFile?.takeIf { File(it).isFile }
+            if (back != null) {
+                val switched = rpc(JSONObject().put("type", "switch_session").put("sessionPath", back))
+                Log.d(TAG, "switch back after the engine restarted: ${switched?.optBoolean("success")}")
+            }
         }
         // 中止在途：等引擎说它闲下来了，这一轮的尾巴才收干净
         awaitIdle()
@@ -402,6 +517,8 @@ class PiAgentChat @Inject constructor(
                     JSONObject().put("type", "set_session_name").put("name", userText.take(TITLE_CHARS)),
                 )
             }
+            // 占用逼近窗口而引擎还没压缩：替它压（不挡 TurnDone，压缩在后台走）
+            maybeAutoCompact()
         }
         send(AgentEvent.TurnDone(turn.answer.toString().trim(), turn.ledger.tokens))
     }
@@ -687,12 +804,20 @@ class PiAgentChat @Inject constructor(
         return p
     }
 
-    /** The long-lived rpc process; a config change respawns it on the next turn. */
+    /**
+     * The long-lived rpc process; a config change respawns it on the next turn.
+     *
+     * A respawned process holds no session: its first prompt opens a new session file, and the
+     * player would lose the conversation without noticing (the UI shows what it always shows).
+     * The flag tells the caller to switch back to the player's session before that prompt.
+     */
     @Synchronized
     private fun ensureProcess(config: AgentModelConfig): Channel<BusItem> {
-        val fingerprint = "${config.baseUrl}|${config.modelName}|${config.apiKey.hashCode()}"
+        // 窗口也在指纹里：只改窗口不换进程的话，models.json 不会重写，新窗口不生效
+        val fingerprint = "${config.baseUrl}|${config.modelName}|${config.apiKey.hashCode()}|${config.contextWindow}"
         if (process?.isAlive == true && builtFor == fingerprint) return checkNotNull(lineBus)
         kill()
+        respawned = true
 
         val base = guest.guestEnv()
         val nx2a = File(requireNotNull(base["NX2A_HOME"]) { "NX2A_HOME is not set in the guest env" })
@@ -832,22 +957,34 @@ class PiAgentChat @Inject constructor(
 internal object PiCatalog {
 
     /**
-     * The context windows pi's own catalog reports for the models our presets offer — seeded from
-     * `pi --list-models`. The runtime corrects them with pi's get_state once a process is up;
-     * before that, the static value is what the head and the ring need to show a percent on
-     * first open.
+     * The context windows of the models our presets offer, as the engine's own catalog
+     * (`pi --list-models`, pi 1.6.0) reports them. The runtime corrects them with pi's
+     * get_state once a process is up; before that, the static value is what the head and the
+     * ring need to show a percent on first open.
+     *
+     * For the providers we declare in models.json (glm through bigmodel.cn, doubao, an endpoint
+     * of the player's own) the value here is written into that file — a model missing from this
+     * map gets no window there, and the engine counts it as 128K (its own default). The player
+     * can override the window per model in the model's editor; the override wins over this map.
      */
     private val CONTEXT_WINDOWS: Map<String, Long> = mapOf(
-        "minimax-cn/MiniMax-M3.1-Flash" to 1_048_576L,
-        "minimax-cn/MiniMax-M3" to 1_048_576L,
+        // the providers the engine knows by itself (the engine's catalog is the truth; these
+        // only seed the first-open display)
+        "minimax-cn/MiniMax-M3.1-Flash" to 1_000_000L,
+        "minimax-cn/MiniMax-M3" to 1_000_000L,
         "minimax-cn/MiniMax-M2.7" to 204_800L,
-        "minimax-cn/MiniMax-M2.1" to 204_800L,
-        "minimax-cn/MiniMax-M2" to 204_800L,
-        "deepseek/deepseek-chat" to 131_072L,
-        "deepseek/deepseek-reasoner" to 131_072L,
-        "moonshotai-cn/kimi-latest" to 262_144L,
+        "deepseek/deepseek-flash" to 1_000_000L,
+        "deepseek/deepseek-v4-pro" to 1_000_000L,
+        "moonshotai-cn/kimi-k3" to 1_048_576L,
+        "moonshotai-cn/kimi-k3.1-pro" to 1_048_576L,
+        "moonshotai-cn/kimi-k2.7-code" to 262_144L,
+        "moonshotai-cn/kimi-k2.6" to 262_144L,
+        // the providers we declare: bigmodel.cn carries the same windows as the vendor's own
+        // catalog (the engine's zai entries)
+        "zhipu/glm-5.3" to 1_000_000L,
+        "zhipu/glm-5.2" to 1_000_000L,
+        "zhipu/glm-4.7" to 204_800L,
         "zhipu/glm-4.6" to 204_800L,
-        "zhipu/glm-4.5" to 131_072L,
     )
 
     fun contextWindowFor(fullModelId: String): Long = CONTEXT_WINDOWS[fullModelId] ?: 0L
@@ -904,7 +1041,9 @@ internal object PiCatalog {
         if (engineManaged(config.providerId)) return null
         val key = providerKey(config.providerId)
         val (envName, _) = keyEnv(config.providerId, config.apiKey)
-        val window = contextWindowFor("$key/${config.modelName}")
+        // 玩家填的窗口最大：端点上的模型引擎多半不认识，没这个数它就按 128K 算（issue #243）
+        val window = config.contextWindow.takeIf { it > 0 }
+            ?: contextWindowFor("$key/${config.modelName}")
         val model = if (window > 0) """{ "id": "${config.modelName}", "contextWindow": $window }"""
         else """{ "id": "${config.modelName}" }"""
         return """

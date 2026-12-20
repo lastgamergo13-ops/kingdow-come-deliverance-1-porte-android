@@ -12,7 +12,6 @@ _p.add_argument('--icon', help='launcher icon (a PNG, used at its own size: nodp
 _p.add_argument('--icon-fg', help='with --icon-bg: an adaptive icon\'s foreground layer (a PNG of the 108 dp layer, the launcher\'s mask shows the middle 72 dp); --icon stays for older launchers')
 _p.add_argument('--icon-bg', help='the adaptive icon\'s background layer (a PNG, like --icon-fg)')
 _p.add_argument('--asset', action='append', default=[], metavar='NAME=FILE', help='a file the app reads with AAssetManager as NAME (assets/NAME in the APK): the gamepad theme')
-_p.add_argument('--data-root', default='', help='where the data pack is: the game reads its files from there (assets/nx2a-data.txt)')
 _p.add_argument('--dex', default='', help='a classes.dex for the launcher: the icon opens it, and it starts the game')
 _p.add_argument('--launcher-activity', default='com.nx2a.launcher.LauncherActivity', help='the launcher activity in the dex')
 _p.add_argument('--activity', default='android.app.NativeActivity', help='NativeActivity class name')
@@ -37,7 +36,7 @@ ATTR_IDS = {  # android: attribute resource IDs (frameworks/base/core/res/res/va
     'theme': 0x01010000, 'label': 0x01010001, 'icon': 0x01010002, 'name': 0x01010003, 'hasCode': 0x0101000c, 'debuggable': 0x0101000f, 'exported': 0x01010010,
     'configChanges': 0x0101001f, 'screenOrientation': 0x0101001e, 'value': 0x01010024, 'resource': 0x01010025, 'minSdkVersion': 0x0101020c, 'versionCode': 0x0101021b,
     'versionName': 0x0101021c, 'targetSdkVersion': 0x01010270, 'maxSdkVersion': 0x01010271, 'isGame': 0x010103f4, 'extractNativeLibs': 0x010104ea, 'appCategory': 0x01010545,
-    'requestLegacyExternalStorage': 0x01010603, 'enableOnBackInvokedCallback': 0x0101066c, 'drawable': 0x01010199,
+    'requestLegacyExternalStorage': 0x01010603, 'allowAudioPlaybackCapture': 0x01010604, 'enableOnBackInvokedCallback': 0x0101066c, 'drawable': 0x01010199,
     'supportsPerformanceGameMode': 0x01010657}   # framework public-final.xml; GameModeConfig since API33
 T_REF, T_STRING, T_INT_DEC, T_INT_HEX, T_BOOL = 0x01, 0x03, 0x10, 0x11, 0x12
 ICON_ID, ICON_FG_ID, ICON_BG_ID = 0x7f010000, 0x7f010001, 0x7f010002   # drawable/icon, icon_fg, icon_bg in resources.arsc (res_table)
@@ -71,6 +70,7 @@ MANIFEST = ('manifest', [(False, 'package', PKG), (True, 'versionCode', ARGS.ver
     ('uses-permission', [(True, 'name', 'android.permission.READ_EXTERNAL_STORAGE'), (True, 'maxSdkVersion', 29)], []),
     ('application', [(True, 'label', LABEL)] + ([(True, 'icon', ('ref', ICON_ID))] if ARGS.icon else []) + [(True, 'hasCode', bool(ARGS.dex)), (True, 'debuggable', not ARGS.release), (True, 'isGame', True), (True, 'extractNativeLibs', True),
         (True, 'requestLegacyExternalStorage', True),
+        (True, 'allowAudioPlaybackCapture', True),
         (True, 'appCategory', 0),   # a game (appCategory game = 0, and the older isGame): Android's game mode and game dashboard, and the device maker's game tools, apply to it
         # no predictive back: from target SDK 36 the system takes the back gesture itself and finishes the activity, which ends the game (the app's game page ends the
         # :play process), without dispatching KEYCODE_BACK; opted out, the gesture comes as the Back key, which the app answers (the drawer)
@@ -180,10 +180,6 @@ def main():
     entries = [('AndroidManifest.xml', axml(MANIFEST), 4), (f'lib/arm64-v8a/lib{LIB}.so', open(so, 'rb').read(), 16384)]
     if ARGS.dex: entries.append(('classes.dex', open(ARGS.dex, 'rb').read(), 4))
     entries += [(f'lib/arm64-v8a/{os.path.basename(x)}', open(x, 'rb').read(), 16384) for x in ARGS.extra_so]
-    if ARGS.data_root:   # the folder with the game's files: the game asks for it when it is not there
-        import tempfile
-        fd, tmp = tempfile.mkstemp(prefix='nx2a-data.'); os.write(fd, (ARGS.data_root + '\n').encode()); os.close(fd)
-        ARGS.asset.append(f'nx2a-data.txt={tmp}')
     entries += [(f'assets/{n}', open(f, 'rb').read(), 4) for n, _, f in (x.partition('=') for x in ARGS.asset)]   # stored, as every entry: AAsset reads them in place
     drawables = []
     if ARGS.icon:

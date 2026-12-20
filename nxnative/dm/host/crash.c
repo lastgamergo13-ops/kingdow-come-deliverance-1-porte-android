@@ -219,6 +219,43 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
         fputc('\n', stderr);
     }
     dm_backtrace(DM_UC_SS(uc)->__fp);
+    // [probe] (linux diagnostics): the nn heap allocation chain of the boot crash, walked at crash time
+    {
+        module_t *mm = NULL; for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) { mm = &g_mod[i]; break; }
+        if (mm) {
+            uint64_t m0 = (uint64_t)mm->base, w = 0, p = 0; char b[192];
+            if (stack_word(m0 + 0x1719020, &w) && w) { crash_addr_str(b, sizeof b, w); fprintf(stderr, "[dm] probe: GOT main+0x1719020 (thread-lookup callee) = %s\n", b); }
+            if (stack_word(m0 + 0x171a670, &p) && stack_word(p, &w) && w) {
+                uint64_t f8 = 0, f104 = 0; crash_addr_str(b, sizeof b, w); stack_word(w + 8, &f8); stack_word(w + 104, &f104);
+                fprintf(stderr, "[dm] probe: heapmgr = %s  mgr+8=%#llx  mgr+104=%#llx\n", b, (unsigned long long)f8, (unsigned long long)f104);
+            }
+            if (stack_word(m0 + 0x1724738, &p) && stack_word(p, &w) && w) {
+                uint64_t f104 = 0; crash_addr_str(b, sizeof b, w); stack_word(w + 104, &f104);
+                fprintf(stderr, "[dm] probe: threadctx = %s  ctx+104=%#llx\n", b, (unsigned long long)f104);
+            }
+#ifdef DM_TSD_LINUX
+            module_t *sm = NULL; for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "sdk")) { sm = &g_mod[i]; break; }
+            uint64_t X = 0;
+            if (sm && stack_word((uint64_t)sm->base + 0xddc010, &X)) {
+                uint64_t base = (uint64_t)dm_slots;
+                fprintf(stderr, "[dm] probe: sdk tls-off *(0xddc010)=%#llx  &dm_slots=%#llx  cached-p=%#llx  dm[0]=%#llx dm[1]=%#llx dm[2]=%#llx dm[3]=%#llx dm[4]=%#llx\n",
+                    (unsigned long long)X, (unsigned long long)base, (unsigned long long)p,
+                    (unsigned long long)dm_slots[0], (unsigned long long)dm_slots[1], (unsigned long long)dm_slots[2], (unsigned long long)dm_slots[3], (unsigned long long)dm_slots[4]);
+                if (X < 4096) {
+                    uint64_t rec = 0; stack_word(base + X, &rec);
+                    uint64_t obj = 0; if (rec) stack_word(rec + 0x1f8, &obj);
+                    uint64_t arr = 0; if (obj) stack_word(obj + 504, &arr);
+                    uint64_t obj144 = 0; if (obj) stack_word(obj + 144, &obj144);
+                    fprintf(stderr, "[dm] probe: rec=%#llx obj=%#llx obj+144=%#llx arr=%#llx arr+144=%#llx\n",
+                        (unsigned long long)rec, (unsigned long long)obj, (unsigned long long)obj144, (unsigned long long)arr, (unsigned long long)obj144);
+                    uint64_t trw = 0; stack_word((uint64_t)sm->base + 0xe016b8, &trw);
+                    uint64_t ct = 0; stack_word(base + 0x18, &ct);
+                    fprintf(stderr, "[dm] probe: trampoline word=%#llx (baked addi x8,x8,#72 = 0x91012108)  cur-thread *(base+0x18)=%#llx\n", (unsigned long long)trw, (unsigned long long)ct);
+                }
+            }
+#endif
+        }
+    }
     // Stack words are read with vm_read_overwrite too: a host function the guest called runs on a stack of its own, and Super Mario Bros. Wonder's crash in
     // nvnBufferInitialize (issue #48) had sp 16 bytes below the top of it; the scan read past the top, faulted inside this handler, and its line came out empty
     // Stack scan: when the frame chain is broken (a return address was overwritten, pc = lr lands on garbage) the backtrace prints nothing; scan 512 words up from sp and list everything that resolves to a module / host symbol (nearest callers first)

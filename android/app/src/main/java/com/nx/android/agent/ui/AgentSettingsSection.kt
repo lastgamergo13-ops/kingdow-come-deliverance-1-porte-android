@@ -60,7 +60,7 @@ fun AgentSettingsSection(viewModel: AgentSettingsViewModel) {
         },
     )
 
-    // the in-game entry: the handle on the game screen's right edge. The game owns that screen,
+    // the in-game entry: the handle on the game screen's left edge. The game owns that screen,
     // so the player can take the handle away — the assistant stays in the app's own pages.
     SwitchRow(
         title = stringResource(R.string.agent_badge_title),
@@ -168,7 +168,10 @@ internal fun providerLabelRes(providerId: String): Int = when (providerId) {
     "kimi" -> R.string.agent_provider_kimi
     "minimax" -> R.string.agent_provider_minimax
     "siliconflow" -> R.string.agent_provider_siliconflow
-    "qiniu" -> R.string.agent_provider_qiniu
+    "modelgo" -> R.string.agent_provider_modelgo
+    "quickrouter" -> R.string.agent_provider_quickrouter
+    "teamorouter" -> R.string.agent_provider_teamorouter
+    "pateway" -> R.string.agent_provider_pateway
     else -> R.string.agent_provider_custom
 }
 
@@ -185,6 +188,9 @@ internal fun providerHintRes(providerId: String): Int = when (providerId) {
     "kimi" -> R.string.agent_provider_hint_kimi
     "minimax" -> R.string.agent_provider_hint_minimax
     "siliconflow" -> R.string.agent_provider_hint_siliconflow
-    "qiniu" -> R.string.agent_provider_hint_qiniu
+    "modelgo" -> R.string.agent_provider_hint_modelgo
+    "quickrouter" -> R.string.agent_provider_hint_quickrouter
+    "teamorouter" -> R.string.agent_provider_hint_teamorouter
+    "pateway" -> R.string.agent_provider_hint_pateway
     else -> R.string.agent_provider_hint_custom
 }

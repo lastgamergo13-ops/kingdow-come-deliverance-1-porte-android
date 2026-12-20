@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import csrc  # noqa: E402
+from cc_cache import compile_cached  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 APK = ROOT / 'nxnative/dm/android/apk'
@@ -87,7 +88,7 @@ class GameMode(unittest.TestCase):
         if not cc: self.skipTest('C compiler required')
         with tempfile.TemporaryDirectory(prefix='nx2a_game_mode_') as temp:
             c = Path(temp) / 'test.c'; exe = Path(temp) / 'test'; c.write_text(source, encoding='utf-8'); csrc.pacing_files(temp)   # perf_android.c asks dm_pacing.c
-            result = subprocess.run([cc, '-std=c11', '-D_POSIX_C_SOURCE=200809L', '-I' + temp, *['-I' + str(x) for x in includes], str(c), '-o', str(exe)], capture_output=True, text=True)
+            result = compile_cached(cc, ['-std=c11', '-D_POSIX_C_SOURCE=200809L', '-I' + temp, *['-I' + str(x) for x in includes]], c, exe)
             self.assertEqual(result.returncode, 0, result.stderr)
             result = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)

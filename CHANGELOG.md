@@ -1,12 +1,421 @@
 # Changelog
 
-The releases of nx2androidX, newest first. Each one carries the phone app's
+The releases of nx2Arm, newest first. Each one carries the phone app's
 APK, signed with the project's own key, so a build installs over the one
 before it. The pre-releases (`-alphaNN`) are published as GitHub
 pre-releases: they do not become the repository's "Latest" release, so the
 players on the released version are not pushed onto an alpha.
 
 The release page has the APK and the full notes: <https://github.com/zFitness/nx2androidX/releases>.
+
+## v0.4.1-alpha07 - 2026-12-04
+
+**应用现在内置两个构建包:main + edge。edge 合并所有最新代码,支持很多新游戏,但没有经过太多测试;main 已经冻结——AI 帮你修理产出的构建包都是基于 main 的 diff,所以以后你用 AI 修出来的构建包永远可以使用,发给别人也永远可以使用。**
+
+**The app now ships two built-in build packs: main + edge. edge merges all the latest code — it supports many new games, but it is not heavily tested. main is frozen: every pack the AI produces from your fixes is a diff on top of main, so a pack built with AI fixes will work forever — send it to anyone, and it keeps working forever.**
+
+### The app (the APK)
+
+#### The two packs · 两个构建包
+
+- (EN) **main** — the frozen base. It never changes, so a pack made on it
+  fits it forever.
+- (中文) **main**——冻结的基底。它永远不变,所以在它之上做出的包,
+  永远适配它。
+- (EN) **edge** — the adventurous line. It merges all the latest code:
+  many new games and new features, but not heavily tested. The app
+  manages it for you — it cannot be deleted, it updates itself when the
+  app updates, and picking it re-recognizes every game automatically
+  ("not yet adapted" flips to "adapted", and you just build).
+- (中文) **edge**——激进线。合并所有最新代码:新游戏、新功能很多,
+  但没经过太多测试。它由应用管理——删不掉,随应用更新自动换新;
+  选中它,所有游戏自动重新识别(「尚未适配」翻成「已适配」,直接
+  构建就行)。
+- (EN) The **Community** tab: packs other players fixed — search,
+  download, build. Downloads let you pick a route (direct connection or
+  one of four acceleration mirrors; the app remembers the one that
+  worked for you). Because every pack is a diff on frozen main, what you
+  download works forever, and what you share works forever for whoever
+  receives it.
+- (中文) **社区**页:别人修好的游戏配置包——搜索、下载、直接构建。
+  下载前可选线路(直连或四条加速线路,应用记住你上次用得最顺的
+  那条)。因为每个包都是基于冻结 main 的 diff,你下载的永远可用,
+  你分享出去的、对拿到的人也永远可用。
+- (EN) A guided tutorial (the "?" on the community page) walks you
+  through packs end to end.
+- (中文) 新手引导(社区页顶栏「?」)把构建包从头到尾讲一遍。
+
+#### Also new · 顺带的改进
+
+- (EN) The in-game assistant handles longer conversations: its context
+  window now goes past 128K, and a long session is compacted
+  automatically so the chat keeps its memory of your playthrough.
+- (中文) 游戏内助手支持更长的对话:上下文窗口突破 128K,会话过长时
+  自动压缩,不会聊着聊着「失忆」。
+
+#### Before you update · 更新之前(必读)
+
+- (EN) Android 9 phones can install the app again. On them, some big
+  Unreal-engine titles fail halfway through building (that step needs
+  Android 10); games on our own engine build fine. Use such a phone as a
+  build-test device.
+- (中文) 安卓 9 手机重新可以安装了。在这类手机上,部分虚幻引擎的
+  大作构建到一半会报错(那一步需要安卓 10);自家引擎管线的游戏
+  不受影响。这类手机适合当「构建测试机」用。
+
+#### Fixed
+
+- (EN, in the edge pack) Two crashes are fixed: one during the rewrite
+  stage of building a game, one when setting the frame rate on screens
+  that lack the new API.
+- (中文,edge 包里)修了两个崩溃:一个出在构建游戏的改写阶段,一个
+  出在缺少新接口的屏幕上设置帧率时。
+
+### The game profiles (the packages the player imports)
+
+- (EN) The release's profiles package covers **216 games, 115 of them
+  buildable** — Dead Cells among the newly buildable. It carries the new
+  ports edge brings: newly added (11) —
+  Pokémon Shining Pearl, MotoGP™18,
+  APE OUT, Webbed, Dying Light: Platinum Edition, DEAD OR ALIVE Xtreme 3
+  Scarlet, Tetris® Effect: Connected, TRIALS of MANA, ASTRONEER, Mortal
+  Kombat 11, Crash™ Team Racing Nitro-Fueled; newly buildable (5) —
+  Ace Attorney Investigations Collection, Atelier Ryza DX, DRAGON QUEST
+  III HD-2D Remake, ASTRAL CHAIN, Ori and the Will of the Wisps; updated
+  (10) — OCTOPATH TRAVELER 0, Pokémon Legends: Arceus, DRAGON QUEST VII
+  Reimagined, NieR:Automata (both releases), Digimon Story Time
+  Stranger, Dead Cells, DRAGON QUEST XI S, OCTOPATH TRAVELER II,
+  Catherine: Full Body (Korean / Chinese), Trails in the Sky the 2nd
+  (Korean). Import it when you build with the edge core.
+- (中文) **edge 线现在共适配 216 个游戏**(其中 115 个可直接构建安卓包)。
+  完整档案包装着 edge 带来的新移植:新收录(11)宝可梦 晶灿钻石、MotoGP™18、APE OUT、Webbed、消逝的
+  光芒 白金版、生死格斗 Xtreme 3 绯红、Tetris® Effect: Connected、
+  圣剑传说3 TRIALS of MANA、ASTRONEER、真人快打 11、Crash™ Team
+  Racing Nitro-Fueled;转为可构建(5)逆转检察官合集、莱莎的炼金
+  工房 DX、勇者斗恶龙 III HD-2D、异界锁链、奥日与精灵意志;有更新
+  (10)歧路旅人 0、宝可梦传说 阿尔宙斯、勇者斗恶龙 VII Reimagined、
+  尼尔:自动人形(两个版本)、数码宝贝物语 时间旅者、死亡细胞、
+  勇者斗恶龙 XI S、歧路旅人 II、凯瑟琳 Full Body(韩/中文)、空之
+  轨迹 the 2nd(韩文)。用 edge 构建前请导入这份包。
+
+### Community ports
+
+- (EN) Much of what lands in this release comes from the community. To every contributor below — your work is now part of nx2arm. Update, try it out, and let us know what you think. Thank you.
+- (中文) 本版的许多改进,来自下面这些名字。你们的代码已成为 nx2arm 的一部分——欢迎更新体验,也欢迎随时告诉我们你的感受。谢谢你们。
+- @thehobbit85 —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @mijuu —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @AlanConstantino —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @Kolia2044 —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @rospec14 —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @sweard —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @shadyrispy —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @minhoag —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @mleo2003 —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @ioio1o —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @hadymoch78-web —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @elwoodight —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @Nicklets —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @G0zsilva —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @15622162922 —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+- @MWadstein —— 您的贡献已随本版合并,欢迎更新体验,期待你的反馈!
+
+## v0.4.1-alpha06 - 2026-12-02
+
+### The app (the APK)
+
+#### Before you update · 更新之前(必读)
+
+- (EN) Build packs are tied to the app's version: a pack made on 0.4.1 fits
+  every 0.4.1 alpha, and each pack records the version it was built on
+  ("fits nx2Arm 0.4.1"). Swap packs with someone on the same version;
+  the app tells you when one may not fit your build.
+- (中文) 构建包和应用版本绑定:0.4.1 上做的包适配所有 0.4.1 的 alpha,
+  每个包都记录自己适配的版本(「适配 nx2Arm 0.4.1」)。和同版本的人互传
+  即可;版本对不上或代码变了,应用会提示「与新版代码可能不兼容」。
+
+#### New
+
+- Build packs: a per-game fix made on the device now lives in a config
+  folder and builds into a named pack. The build page offers the main
+  build or any saved pack, the rebuild dialog lists every pack, and
+  packs export and import as archive files.
+- A build pack catalog is online: tap **Browse all** on the build page
+  or in Settings → Build packs to open
+  <https://zfitness.github.io/nx2a-config-packages/>, download a pack
+  somebody else fixed, and import it — using a pack never needs AI;
+  the assistant is only for making fixes. Fixed a game yourself?
+  Export the pack from the game page and contribute it to the catalog
+  for other players.
+- "Fixes to build packs" in the assistant converts the fix cases made
+  before this release into build packs in one go, so old fixes become
+  shareable, AI-free packs too.
+- The frame-generation DLL is shared across games: import
+  `Lossless.dll` once and every game picks it up. A pack that already
+  carries its own copy is never touched, and importing inside a game
+  still overwrites only that game.
+
+#### Fixed
+
+- Config-staged builds materialize the shared font into the pack, and
+  quick builds without the payload keep the overlay font.
+- The payload sheds dead files and build-machine bytecode, so the
+  archive is smaller.
+
+### The game profiles (the package the player imports)
+
+The profiles package did not change in this release — a re-import buys
+nothing.
+
+### Community ports
+
+- **@zFitness** — #221: feat(android): share the imported Lossless.dll across games
+- **@zFitness** — #224: feat(configs): device build configs - fix packs, harvest, serial lock
+
+## v0.4.1-alpha05 - 2026-12-01
+
+### The app (the APK)
+
+#### Before you update · 更新之前(必读)
+
+- (EN) Frame generation is optional and off by default. To use it you supply
+  your own `Lossless.dll` (LSFG 3.1 Performance shaders, exported from the
+  Steam copy of Lossless Scaling): the app imports it through the document
+  picker and validates it before use. The switch lives in the pause menu's
+  Picture tab and stays unavailable until a usable DLL is imported. The DLL
+  is never shipped with the app.
+- (中文) 插帧默认关闭,也不是必须用。想用要自备 `Lossless.dll`(LSFG 3.1
+  Performance 着色器,从 Steam 版 Lossless Scaling 导出):应用内通过文件
+  选择器导入,校验通过才会启用。开关在暂停菜单的「画面」页,没导入可用的
+  DLL 之前该开关不可用。应用和安装包都不附带这个 DLL。
+
+#### New
+
+- Frame generation (Android): an optional 2× interpolation pass adapted
+  from lsfg-vk. 60 FPS target or no limit, the frame counter reports the
+  game's render rate, the display-measured rate and the submission estimate
+  separately, and super resolution and sharpness apply to generated frames
+  too.
+- Wide screen: a **Fill screen** switch in the pause menu stretches the
+  picture over the whole window on 20:9 phones, live; Tears of the Kingdom
+  carries a 20:9 wide-screen candidate patch in its profile (untested, and
+  it does nothing until turned on).
+- GPU Turbo: when the game is GPU-bound the host asks the GPU for its high
+  clocks - `auto` (whenever GPU-bound) or `need` (only while pinned below
+  the target frame rate), working together with the new frame-rate pin.
+- The external display returns: run a game onto the external screen from
+  the game detail's options.
+- Per-game RomFS mods in the game detail drawer (#214).
+- Frame rate where you look for it: the pause menu pins the rate
+  (follow / 60 / 40 / 30, live), the game page sets the frame-rate limit,
+  and picture and frame settings are grouped on a fifth tab in the game
+  drawer (#213).
+- Upstream came in whole (38 commits): their fixes below, five new game
+  profiles, and the pipeline seed with `DM_DYN_FPS` for profiles that pace
+  themselves at 30 fps.
+
+#### Fixed
+
+- Pokémon Sword and Shield: lakes and rivers rendered flat black - the
+  water's reflection sampled a cube probe through a view narrowed to one
+  face and was refused; such views widen to the whole cube now (upstream
+  #530, @rospec14).
+- The Legend of Zelda: Echoes of Wisdom: a save load hung because the
+  program-active-time call left out the time the app was held (upstream
+  #667, @novasound6945).
+- Dying Light: Platinum Edition: the account-ID GetFriendList, purchase
+  notifications without a shop, and movies whose decoder writes a whole
+  frame into a smaller buffer (upstream #714/#715/#716, @Kolia2044).
+- Webbed: graphics memory statistics without a driver object (upstream
+  #712, @Kolia2044).
+- Fire Emblem: Three Houses: a handheld/docked switch restarts the
+  frame-rate governor from the top step, so it climbs back to 60 instead
+  of staying at 40 (upstream #702, @rospec14).
+- PowerVR: zero-copy buffers map uncached instead of relying on cache
+  cleaning (upstream #685, @DevPrice).
+- Performance: `DM_PIN_REPLAY=need` keeps the prime cores longer after a
+  quick exit and return (upstream #656, @StepwiseCord804).
+- Frame generation: a transient failure building the LSFG resources retries
+  itself instead of asking for a re-import; the frame-gen credit survives
+  full frame pairs, an old `framegen_target=90` reads as No limit, and the
+  Lossless UI is localized.
+- The pause menu keeps its labels readable and scrolls overflowing tabs.
+
+### The game profiles (the package the player imports)
+
+New on Android - import the package to play them (experimental: turn on
+the experimental toggle on the game's page):
+
+- Yu-Gi-Oh! Legacy of the Duelist: Link Evolution - experimental (tested on
+  an AYN Odin 2, by @rospec14)
+- Fate/Samurai Remnant - experimental (tested on an AYN Odin 2, by
+  @rospec14, upstream #675)
+- NieR:Automata The End of YoRHa Edition (Asia) - experimental (upstream
+  #647, @AlanConstantino); the profile carries this line's 1.0.3 patch rows
+  too, so both updates of the release play
+- DRAGON QUEST I & II HD-2D Remake - experimental (tested on a Xiaomi 15,
+  by @erpei)
+- Xenoblade Chronicles X: Definitive Edition - experimental (tested on a
+  Lenovo Legion Y700, by @mijuu); the profile also carries this line's 1.0.2
+  allocator cuts and the Android alias headroom
+
+Changed:
+
+- Pokémon Sword and Shield - the water fix ships in the profiles
+  (`DM_VK_CUBE_WIDEN=1`)
+- Fire Emblem: Three Houses - the governor restart on a handheld/docked
+  switch ships in the profile (`DM_ADAPT_OPMODE_RESET=1`)
+- Tears of the Kingdom - 20:9 wide-screen candidate CUTS (untested, no
+  effect until enabled)
+- Yu-Gi-Oh LotD LE holds 30 fps with `DM_GL_SWAP_INTERVAL`; Fate/Samurai
+  Remnant packs Turnip by default and drops the pipeline seed
+
+### Community ports
+
+- **@zFitness** - #212: the Motion aiming menu row and the sensor thread
+  from the app shell; #213: the frame-rate pin and the frame-rate limit;
+  #214: per-game RomFS mods.
+
+With the upstream sync:
+
+- **@rospec14** - Fate/Samurai Remnant (#675), Three Houses' governor
+  restart (#702), Pokémon Sword and Shield's water (#530)
+- **@novasound6945** - Echoes of Wisdom's save load (#667)
+- **@Kolia2044** - Dying Light: Platinum Edition (#714/#715/#716), Webbed
+  (#712)
+- **@DevPrice** - PowerVR's uncached zero-copy (#685)
+- **@AlanConstantino** - NieR:Automata Asia (#647)
+- **@StepwiseCord804** - the prime cores after a quick return (#656)
+- **@erpei** - DRAGON QUEST I & II HD-2D Remake
+- **@mijuu** - Xenoblade Chronicles X: Definitive Edition
+
+## v0.4.1-alpha04 - 2026-11-30
+
+### The app (the APK)
+
+#### Before you update · 更新之前(必读)
+
+- (EN) If a game you exported as a standalone APK crashed the moment it
+  started, export it once more after updating: the export rebuilds the
+  game's own copy of the host, and the game starts. Games exported with
+  the released v0.4.1-alpha03 were never affected, and saves are
+  untouched either way.
+- (中文) 如果你导出的独立游戏一启动就闪退,更新后再导出一次即可:导出会重建
+  游戏自己的宿主库,游戏就能正常启动。用 v0.4.1-alpha03 正式版导出的游戏
+  不受影响,存档始终安全。
+
+#### New
+
+- The game drawer is tabbed now, and the running game's runtime switches
+  (its language and driver) live in it (#198).
+- Updating the app no longer rebuilds a game's runtime: the pack keeps
+  the runtime it was ported with until you ask for a rebuild.
+- The pause menu has the frame-rate pin and the GPU boost rows back.
+- The Builds page says why a game file could not be read, and hints at
+  prod.keys when that is the reason.
+
+#### Fixed
+
+- A standalone game exported from a build made after 2026-11-30 crashed
+  the moment it started: the exported host asked the shell activity for
+  two menu callbacks it does not have, and Android killed the app over
+  the failed lookup. The export clears a failed lookup now, so the game
+  starts, and the menu's Exit still ends it the way it did before.
+- The export's wireless-debugging check no longer reports "not
+  connected" because the system holds a stale port: the probe asks mDNS
+  before it gives up, and **Pair again** posts the code notification and
+  opens wireless debugging in one step.
+- DRAGON QUEST XI S: the game's DLC paks decode on the device again
+  (#703).
+
+### The game profiles (the package the player imports)
+
+New on Android - import the package to play it:
+
+- Romancing SaGa 2: Revenge of the Seven - playable (ported by
+  @rospec14, upstream #689)
+
+Changed:
+
+- Silver Pines - update 1.0.2 plays (upstream #519)
+- Rune Factory: Guardians of Azuma - reads its GPU timestamps at the
+  rate the game expects, so its frame work is measured right
+  (upstream #658)
+- Super Mario Odyssey - cooler: the depth passes split after 256 draws,
+  which keeps long segments smooth (upstream #317)
+
+### Community ports
+
+- **@zFitness** - #198: the tabbed game drawer with the runtime env
+  switches.
+
+## v0.4.1-alpha03 - 2026-11-29
+
+### The app (the APK)
+
+#### Before you update · 更新之前(必读)
+
+- (EN) The pause menu is rebuilt as one shared menu on every platform. The
+  bottom row has **Exit game** beside Resume now: one press arms it ("Exit
+  game?"), the second press leaves the game. Your gamepad, counter and style
+  settings carry over.
+- (中文) 暂停菜单重做,各平台统一为一个菜单:「继续游戏」旁新增**退出游戏**
+  按钮,按一次变成「退出游戏?」,再按一次退出游戏。你的手柄、计数、样式
+  设置都会保留。
+- (EN) The app is nx2Arm everywhere now. The package name is unchanged, so
+  this build installs over the one you have; your games and saves are
+  untouched.
+- (中文) 应用统一更名为 nx2Arm,包名不变,直接覆盖安装即可;游戏和存档
+  都不受影响。
+
+#### New
+
+- Export a ported game as a standalone APK from its page: your own package
+  name, version and author, and the export installs itself over wireless ADB
+  (#146).
+- A second package joins the APK: the **ARM64 Linux AppImage** for the
+  DroidDeck tablet line and other ARM64 Linux machines - the launcher ports
+  and runs the same games on the desktop, with the same shared pause menu.
+  It is an early build and its failure never blocks the APK's.
+- The built-in agent's offline knowledge base answers more porting
+  questions.
+
+### The game profiles (the package the player imports)
+
+New on Android - import the package to play them:
+
+- Toy Story 3 Complete Edition - playable (ported by @christianoguedes)
+- The Binding of Isaac: Afterbirth+ - playable (ported by @randall-liao)
+- Teenage Mutant Ninja Turtles: Shredder's Revenge - playable
+- Trails in the Sky the 2nd (Korean release) - playable
+- Rune Factory 5 - experimental (ported by @rospec14)
+- Rune Factory: Guardians of Azuma - experimental (ported by @rospec14)
+- DRAGON QUEST VII Reimagined - experimental (ported by @mijuu)
+- ŌKAMI HD - experimental, packs the Turnip driver by default (ported by @rospec14)
+- STAR OCEAN First Departure R - experimental (ported by @rospec14)
+- Luigi's Mansion 3 - experimental (ported by @yidefu2012-cloud)
+- DRAGON QUEST XI S - experimental (ported by @rospec14)
+- Digimon Story: Time Stranger - work in progress (ported by @ioio1o)
+
+Changed:
+
+- Xenoblade Chronicles X: Definitive Edition - update 1.0.2 plays: the
+  allocator cuts are carried over and the alias headroom is baked in
+  (@MWadstein, #145).
+- OCTOPATH TRAVELER II - starts and stays up: Unreal's allocator never asks
+  the host for a block below 16 bytes, and the engine region fits in 2 GB
+  (#102, #103, #104, #124).
+- The Legend of Zelda: Breath of the Wild - cooler: the GPU turbo and the
+  prime replay cores come on only while the game needs them.
+- The Great Ace Attorney Chronicles - the deferred-clears optimization is
+  on, so a frame's untouched loads cost nothing.
+
+### Community ports
+
+- **@MWadstein** - #145: Xenoblade X's allocator cuts, carried to 1.0.2.
+- **@mijuu** - #76: the APK build uses the Mac's own python3 and a kept
+  Debian index.
+- The new games' porters, named with their games above: @christianoguedes,
+  @randall-liao, @rospec14, @mijuu, @ioio1o, @yidefu2012-cloud.
 
 ## v0.4.1-alpha02 - 2026-11-24
 

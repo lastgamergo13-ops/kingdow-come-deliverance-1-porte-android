@@ -1,6 +1,19 @@
 # NieR:Automata (010056B015FE8000): patches of this game's own builds, keyed by NSO build ID.
 # The rewriter asserts each original byte sequence before applying a CUTS entry.
 CUTS = {
+  # 1.0.1 (v0, base cartridge / NSP) main: the same eight verified sites as 1.0.3 at this build's offsets
+  # (60 fps frame-cost thresholds, present interval 1, and the 1.0f dynamic-resolution floor); boot to title
+  # at 60 fps verified on a Retroid Pocket 6 (2026-11-25).
+  '6e3b1d88b6e880332d60ac6e8333815f': [
+    (0x9bf3a4, '8c46a8528301271e', '8c36a8528301271e', 'dynamic resolution: bad frame cost 45 -> 22.5 ms at 60 fps'),
+    (0x9bf3f4, 'ac4781520c40a872', 'ac4781520c30a872', 'dynamic resolution: optimal frame cost 32.01 -> 16.005 ms at 60 fps (first load)'),
+    (0x9bf444, 'ac4781520c40a87283cc201e8001271e', 'ac4781520c30a87283cc201e8001271e', 'dynamic resolution: optimal frame cost 32.01 -> 16.005 ms at 60 fps (second load)'),
+    (0x9bf468, '00d0271e', '00d0251e', 'dynamic resolution: good frame cost 30 -> 15 ms at 60 fps'),
+    (0x5911a8, '20008052', '00008052', '60 FPS present interval mode: 1 -> 0'),
+    (0x9bacd8, '41008052', '21008052', '60 FPS NVN present interval: 2 -> 1'),
+    (0x9bf498, 'ac9999528cd9a772', '0c0080520cf0a772', 'handheld lower bound follows preset minimum'),
+    (0x9bf4a4, 'cc648a52aceaa772', '0c0080520cf0a772', 'docked lower bound follows preset minimum'),
+  ],
   # 1.0.3 (v131072) main: dynamic resolution compares measured frame cost with 45 / 32.01 / 30 ms thresholds for the Switch's 30 fps target.
   # At 60 fps use 1.35 / 0.9603 / 0.9 times 1000/60 ms: 22.5 / 16.005 / 15 ms. These are the four sites verified by FPSLocker Warehouse:
   # https://github.com/masagrator/FPSLocker-Warehouse/blob/v4/SaltySD/plugins/FPSLocker/patches/010056B015FE8000/3C10EC35C5EF4C36.yaml

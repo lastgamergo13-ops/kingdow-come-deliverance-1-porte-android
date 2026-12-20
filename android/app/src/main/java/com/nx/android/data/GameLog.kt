@@ -33,9 +33,8 @@ object GameLog {
     fun shareName(game: String): String = "${SaveBackup.sanitize(game).ifEmpty { "game" }}-log.zip"
 
     /** The game's own facts for the bundle (the game, its identity, the version it was built at) */
-    fun facts(game: String, titleId: String, version: String, status: String, playerApiRevision: Int): String =
-        "game: $game\ntitle id: $titleId\nversion: $version\nprofile status: $status\n" +
-            "player api revision: $playerApiRevision\n"
+    fun facts(game: String, titleId: String, version: String, status: String): String =
+        "game: $game\ntitle id: $titleId\nversion: $version\nprofile status: $status\n"
 
     /**
      * The logs in that pack: the last run, the run before it, and the runtime rebuild the app did for it.

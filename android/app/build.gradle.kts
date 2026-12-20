@@ -10,8 +10,6 @@ plugins {
     id("com.google.dagger.hilt.android")
 }
 
-import java.security.MessageDigest
-
 // The payload (the environment in one archive, the driver) is built by packaging/android-apk/build_assets.py and
 // staged outside the source tree: it is a few hundred megabytes and not committed. The working tree the build
 // stages the tool's tree in is .cache/assets; what goes into the APK is .cache/apk-assets.
@@ -33,24 +31,7 @@ val jniLibsDir = rootProject.layout.projectDirectory.dir("../packaging/android-a
 fun envOf(name: String) = System.getenv(name)?.takeIf { it.isNotBlank() }
 val nx2aKeystore = File(envOf("NX2A_KEYSTORE") ?: "${System.getProperty("user.home")}/.android/nx2android.keystore")
 
-// -PnxLsfg=false: the host the app builds on the device is built without the frame generation (the lsfg/ folder):
-// the host is then smaller and the frame generation reports that it is not in this build. The default is the current
-// behaviour: the code is linked. The license is the same either way (GPL-3.0-or-later, android/NOTICE.md).
-val nxLsfg = (project.findProperty("nxLsfg") as String?)?.toBooleanStrictOrNull() ?: true
 
-// One revision source for the APK and its bundled porter.
-val playerApiRevision = Regex("(?m)^PLAYER_API_REVISION = ([1-9][0-9]*)$")
-    .find(rootProject.file("../porter/revision.py").readText())!!.groupValues[1].toInt()
-val revisionSources = layout.buildDirectory.dir("generated/playerApiRevision")
-val generatePlayerApiRevision by tasks.registering {
-    inputs.file(rootProject.file("../porter/revision.py"))
-    outputs.dir(revisionSources)
-    doLast {
-        val target = revisionSources.get().file("com/nx/android/domain/PlayerApiRevision.java").asFile
-        target.parentFile.mkdirs()
-        target.writeText("package com.nx.android.domain;\n\npublic final class PlayerApiRevision { public static final int CURRENT = $playerApiRevision; private PlayerApiRevision() {} }\n")
-    }
-}
 // The list of the games the porter knows (docs/PORT_CHECKLIST.md): the build page shows it, so the
 // doc goes into the app's assets. The doc is made from the profiles (docs/gen_tables.py) and copied
 // here at build time: the app shows the list of the commit it was built from, and the repo keeps one
@@ -62,42 +43,41 @@ val copyGameList by tasks.registering(Copy::class) {
     rename { "port_checklist.md" }
 }
 
-// Built-in game profiles bundled directly into the APK (assets/profiles/<TITLE_ID>/) so KCD works offline out of the box.
-val bundledProfilesAssets = layout.buildDirectory.dir("generated/bundledProfiles")
-val copyBundledProfiles by tasks.registering {
-    val profileSources = listOf("010021601C496000", "0100650018FE0000").mapNotNull { tid ->
-        val dir = rootProject.file("../nxnative/dm/games/$tid")
-        if (dir.isDirectory) tid to dir else null
-    }
-    profileSources.forEach { (_, dir) -> inputs.dir(dir) }
-    val outRoot = bundledProfilesAssets
-    outputs.dir(outRoot)
-    doLast {
-        val outDir = outRoot.get().asFile.resolve("profiles")
-        outDir.deleteRecursively()
-        outDir.mkdirs()
-        val ids = ArrayList<String>()
-        val md = MessageDigest.getInstance("SHA-256")
-        for ((tid, srcDir) in profileSources) {
-            ids.add(tid)
-            val dstDir = outDir.resolve(tid)
-            dstDir.mkdirs()
-            srcDir.listFiles()?.sortedBy { it.name }?.forEach { f ->
-                if (f.isFile && !f.name.startsWith(".")) {
-                    val bytes = f.readBytes()
-                    dstDir.resolve(f.name).writeBytes(bytes)
-                    md.update("$tid/${f.name}\n".toByteArray(Charsets.UTF_8))
-                    md.update(bytes)
-                }
-            }
-        }
-        val hash = md.digest().joinToString("") { "%02x".format(it) }
-        val idsJson = ids.joinToString(",") { "\"$it\"" }
-        outDir.resolve("bundled.json").writeText("{\"ids\":[$idsJson],\"sha256\":\"$hash\"}\n", Charsets.UTF_8)
-    }
+tasks.named("preBuild").configure { dependsOn(copyGameList) }
+
+// The overlay's pixel font (the pause menu and the frame-rate counter draw with it): an app asset,
+// not payload. A -PnoPayload quick build needs it just the same - without it the overlay falls back
+// to Latin-1 and every Chinese/Japanese/Korean label comes out as a box. Full builds get the same
+// file from the payload's assets (build_assets.py), so this directory is wired in only for noPayload.
+val overlayFontAssets = layout.buildDirectory.dir("generated/overlayFont")
+val copyOverlayFont by tasks.registering(Copy::class) {
+    val fontDir = rootProject.file("../nxnative/dm/third_party/fusion-pixel-font")
+    from(fontDir.resolve("fusion-pixel-12px-proportional-zh_tw.nxpf")) { rename { "ui.bin" } }
+    from(fontDir) { include("**/*.txt") }   // the font's licenses ride along
+    into(overlayFontAssets.get().asFile.resolve("font"))
 }
 
-tasks.named("preBuild").configure { dependsOn(generatePlayerApiRevision, copyGameList, copyBundledProfiles) }
+tasks.named("preBuild").configure { dependsOn(copyOverlayFont) }
+
+// The global edge config (configs/edge): the shared core of the edge ref over this build's tree,
+// generated by devtools/build_edge_config.py. A full build gets the same folder from the payload's
+// assets (build_assets.py stages it), so this generated copy is wired in only for -PnoPayload - the
+// edge config has nothing to do with the rootfs, and the quick build needs it just the same. A
+// checkout without the refs (CI's tag checkout has no branches) builds without it: the app reads a
+// missing edge config as "no edge", not as an error.
+val edgeConfigAssets = layout.buildDirectory.dir("generated/edgeConfig")
+val generateEdgeConfig by tasks.registering(Exec::class) {
+    workingDir = rootProject.file("..")
+    // the srcDir is the assets root: the config lands at configs/edge inside it, where the app reads it
+    commandLine("python3", rootProject.file("../devtools/build_edge_config.py").absolutePath,
+                "--base", "HEAD", "--edge", "arm-quick", "--skip-empty",
+                "--out", edgeConfigAssets.get().asFile.resolve("configs/edge").absolutePath)
+    isIgnoreExitValue = true   // a checkout without the refs builds without the edge config
+}
+
+if (project.hasProperty("noPayload")) {
+    tasks.named("preBuild").configure { dependsOn(generateEdgeConfig) }
+}
 
 android {
     namespace = "com.nx.android"
@@ -115,33 +95,32 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.warhome.kcd"
-        minSdk = 26
+        applicationId = "com.warhome.kcd.nx2arm"
+        minSdk = 28   // the P30 Pro (API 28) is the user's build-test device: some games error on it (the host's TLS contract needs Android 10 to RUN), accepted
         // SDK 29 from the platform enforces W^X for app data: the guest programs under files/rootfs could not
         // be exec'd at all. The app is not on Google Play (it ships as an APK from the project's releases).
         targetSdk = 28
         // The version the release's tag carries, without the "v": v0.3.0-alpha02 -> 0.3.0-alpha02. The update
         // check compares the two, so the app can tell which release is newer than the one running.
-        versionCode = 24
-        versionName = "0.4.1-alpha08"
+        versionCode = 28
+        versionName = "0.5.0-alpha01"
         ndk { abiFilters += listOf("arm64-v8a") }
-        // -PnxLsfg=false: the host the app builds is built without the frame generation (the lsfg/ folder): the host
-        // is then smaller and the frame generation reports that it is not in this build. The default is the current
-        // behaviour: the code is linked. The license is the same either way (GPL-3.0-or-later, android/NOTICE.md).
-        buildConfigField("boolean", "NX_LSFG", nxLsfg.toString())
     }
 
     sourceSets {
         getByName("main") {
-            java.srcDir(revisionSources.get().asFile)
             // The list of the games the porter knows: copied into the assets by the task above
             assets.srcDir(gameListAssets.get().asFile)
-            assets.directories.add(bundledProfilesAssets.get().asFile.absolutePath)
             // The payload (the environment in one archive, the driver): built by packaging/android-apk/build_assets.py.
             // -PnoPayload leaves it out: a quick build of the app itself, for a phone that already has the
             // environment unpacked (the unpacked tree is in the app's own folder, so it survives the update).
             if (!project.hasProperty("noPayload") && assetsDir.asFile.exists()) {
                 assets.directories.add(assetsDir.asFile.absolutePath)
+            } else {
+                // noPayload leaves the payload out, not the app: the overlay font and the edge config stay
+                // (see above; the edge config's own task generates it into this directory)
+                assets.srcDir(overlayFontAssets.get().asFile)
+                assets.srcDir(edgeConfigAssets.get().asFile)
             }
             // The Vulkan driver loader, in the app's own native library folder: the host dlopens it by name and
             // that folder is where the linker looks (jniLibs.useLegacyPackaging keeps it extracted there).
@@ -170,8 +149,6 @@ android {
     // The screen is Jetpack Compose (Material 3).
     buildFeatures {
         compose = true
-        // The frame generation's switch (NX_LSFG) is read by the app: the host is built on the device when a game is
-        // ported, and the copyleft component of that build is chosen here (see android/NOTICE.md).
         buildConfig = true
     }
 
@@ -182,6 +159,10 @@ android {
         getByName("debug") { signingConfig = signingConfigs.findByName("nx2android") ?: signingConfigs.getByName("debug") }
         release {
             isMinifyEnabled = false
+            // The maintainer's call: the release build keeps run-as / adb debugging into its own
+            // private folder too (a debuggable release lets anyone with adb read the app's data —
+            // accepted here for the convenience of reaching the app's files on the phone).
+            isDebuggable = true
             signingConfig = signingConfigs.findByName("nx2android") ?: signingConfigs.getByName("debug")
         }
     }
@@ -226,6 +207,12 @@ android {
         // platform's Conscrypt does not export: the app pairs with itself to switch off Android's
         // child-process limit (data/PhantomFix.kt)
         implementation("org.conscrypt:conscrypt-android:2.7.0")
+        // The Shizuku channel (data/ShizukuChannel.kt): a second shell channel beside the app's own
+        // adb wire — the export's install and data move can ride on it when the player runs Shizuku.
+        // provider declares ShizukuProvider (added in the manifest): the manager hands this process
+        // the server's binder through it.
+        implementation("dev.rikka.shizuku:api:13.1.5")
+        implementation("dev.rikka.shizuku:provider:13.1.5")
         testImplementation("junit:junit:4.13.2")
         testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
         // the porter's progress events and the data pack's manifest are JSON: the JVM tests parse them with

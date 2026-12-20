@@ -90,6 +90,36 @@ class Mapped(unittest.TestCase):
             self.S.BUDGET_MB = 0
             self.S.SMALL_FILE = 64
 
+    def test_a_size_prefixed_frame_read_as_bytes_is_unsized(self):
+        """HAL's .cmp container (a u32 decompressed size, then one zstd or LZ4 frame; unsized) read as plain bytes
+        reaches the isinstance check beside the unsized call: that check named a local 'mmap' — the UnityFS branch's
+        conditional import shadowed the module's for all of scan_file — so a file that never took that branch raised
+        UnboundLocalError (TotK's split, 8 of 8 workers)"""
+        payload = b'not a shader' * 100
+        p = self.tmp / 'frame.cmp'
+        p.write_bytes(struct.pack('<I', len(payload)) + self.S.zstd_mod().compress(payload))
+        self.assertEqual(self.S.scan_file((str(p), 'frame.cmp')), ('frame.cmp', {}, set(), {}))
+
+    def test_a_mapped_size_prefixed_frame_is_not_unsized(self):
+        """A .cmp too big for the memory is mapped, and the isinstance check keeps unsized off it: unsizing a mapped
+        4.2 GB archive would copy it back into the heap, the copy the mapping exists to avoid"""
+        calls, orig = [], self.S.unsized
+        self.S.unsized = lambda d, where: calls.append(where) or orig(d, where)
+        self.S.meminfo = lambda: (16000, 1)      # 1 MB free: the .cmp does not fit
+        self.S.BUDGET_MB = 1
+        self.S.SMALL_FILE = 1
+        try:
+            payload = os.urandom(2 * 1024 * 1024)   # incompressible: the .cmp itself is over the budget
+            p = self.tmp / 'big.cmp'
+            p.write_bytes(struct.pack('<I', len(payload)) + self.S.zstd_mod().compress(payload))
+            self.assertEqual(self.S.scan_file((str(p), 'big.cmp')), ('big.cmp', {}, set(), {}))
+            self.assertEqual(calls, [], 'a mapped file is not copied by unsized')
+        finally:
+            self.S.unsized = orig
+            del self.S.meminfo
+            self.S.BUDGET_MB = 0
+            self.S.SMALL_FILE = 64
+
     def test_the_bundle_reader_works_on_a_mapping(self):
         """A mapped bundle (one too big for the device's memory): a reader that takes a whole buffer must not use a
         bytes-only method (index, count, split) on it, or it stops with a traceback where it used to stop with a red line"""

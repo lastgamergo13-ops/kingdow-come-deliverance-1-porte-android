@@ -55,7 +55,7 @@ diff = subprocess.run(['git', '-C', str(R), 'log', '--format=%h', '--', 'nxnativ
 notes.append(f'{len(diff)} commits touch the shared core since the subtree')
 
 # 3. Game profiles: data only, android.tsv keys from the documented set
-KEYS = {'status', 'tested', 'package', 'orientation', 'requires', 'sysdata', 'graphics', 'lan', 'setting', 'env', 'overlay', 'romfs', 'romfs_file', 'vulkan_driver', 'pacing', 'readme_name', 'readme_image', 'readme_tag', 'readme_note'}
+KEYS = {'status', 'tested', 'package', 'orientation', 'requires', 'sysdata', 'graphics', 'lan', 'setting', 'env', 'overlay', 'romfs', 'vulkan_driver', 'pacing', 'readme_name', 'readme_image', 'readme_tag', 'readme_note'}
 STATUS = {'playable', 'wip', 'boots', 'experimental'}
 bad = []
 for f in files:
@@ -65,11 +65,10 @@ for f in files:
 check('profiles hold data only (code only as patches.py)', not bad, ', '.join(bad))
 # a game folder holds only the files the tools read: the page is README.md (ANDROID.md is its old name, d12d4d49); no notes or subfolders
 # this line's tree also holds the tables the iOS line's profiles brought in with the bulk sync (seedds/nxnative, 2026-11-16): the notes, the wanted lists and the smoke-test output (smoke.tsv)
-GAME_FILES = {'README.md', 'android.tsv', 'game.tsv', 'patches.py', 'fps_locks.tsv', 'ue_malloc.tsv',
+GAME_FILES = {'README.md', 'android.tsv', 'game.tsv', 'patches.py', 'fps_locks.tsv', 'ue_malloc.tsv', 'ue_cvars.tsv',
               'bf_want.tsv', 'pso_manifest.tsv', 'pso_pairs.tsv', 'shader_facts.tsv', 'shader_facts_manual.tsv', 'shader_map.tsv',
               'shader_map.tsv.conflicts.tsv', 'shader_pairs.tsv', 'android_shader_handles.tsv', 'vk_capture.tsv', 'gl_capture.tsv',
-              'bench.tsv', 'dual_want.tsv', 'geo_mesh.tsv', 'shader_seen.tsv', 'smoke.tsv',
-              'prebuilt/libdmplay.so', 'prebuilt/shaders.dmsv'}
+              'bench.tsv', 'dual_want.tsv', 'geo_mesh.tsv', 'shader_seen.tsv', 'smoke.tsv'}
 bad = []
 for f in files:
     m = re.match(r'nxnative/dm/games/([^/]+)/(.+)', f)
@@ -106,26 +105,7 @@ check('porter/ imports no UI', not ui, ', '.join(ui))
 dev = [f for f in porter if any(i.split('.')[0] == 'devtools' for i in imports(f))]
 check('porter/ needs nothing from devtools/', not dev, ', '.join(dev))
 
-# 5. GUI: no pipeline logic: it reaches the pipeline only through `python -m porter` (runner.py), never upstream or the engine's tools
-guif = [f for f in files if f.startswith('gui/') and f.endswith('.py')]
-bad = []
-for f in guif:
-    imps = imports(f); s = (R / f).read_text(encoding='utf-8')
-    if any(i.startswith(('porter.upstream', 'porter.pipeline', 'porter.install', 'porter.datapack')) for i in imps): bad.append(f'{f}: imports pipeline internals')
-    if re.search(r'nxnative|patch_nso|shader_split|build_ipa_from_nsp|mkapk|build\.py', re.sub(r"'[^'\n]*'|\"[^\"\n]*\"", "''", strip_py(s))): bad.append(f'{f}: names an engine tool')
-check('gui/ holds no pipeline logic', not bad, '; '.join(bad))
-runner = (R / 'gui/runner.py').read_text(encoding='utf-8')
-check("gui/runner.py drives 'python -m porter'", "'-m', 'porter'" in runner or '"-m", "porter"' in runner)
-
-# 6. CLI covers what the GUI does: every porter subcommand the GUI runs exists in cli.py
-cli = (R / 'porter/cli.py').read_text(encoding='utf-8')
-subs = set(re.findall(r"add_parser\('([a-z]+)'", cli))
-gui_calls = set()
-for f in guif: gui_calls |= set(re.findall(r"\[\s*'(doctor|profiles|inspect|port|install|devices|tools|config)'", (R / f).read_text(encoding='utf-8')))
-gui_calls |= set(re.findall(r"call_json\(\s*\[?\s*'([a-z]+)'", ''.join((R / f).read_text(encoding='utf-8') for f in guif)))
-check('every GUI action is a CLI subcommand', gui_calls <= subs, f'GUI uses {sorted(gui_calls)}; CLI has {sorted(subs)}')
-
-# 7. Stages: the documented ones are the pipeline's, in order
+# 5. Stages: the documented ones are the pipeline's, in order
 pipe = (R / 'porter/pipeline.py').read_text(encoding='utf-8')
 for st in ('inputs', 'extract', 'rewrite', 'shaders', 'host', 'apk', 'data', 'install'):
     if not re.search(rf'def {st}\(self', pipe): check(f'stage {st} in pipeline.py', False)
@@ -134,33 +114,30 @@ check('host stage: --release unless --debug', "['--release']" in pipe and 'host-
 check('porter imports upstream build_ipa_from_nsp (not a copy)', any('build_ipa_from_nsp' in (R / f).read_text(encoding='utf-8') for f in porter)
       and not any(Path(f).name == 'build_ipa_from_nsp.py' for f in files if not f.startswith('nxnative/')))
 
-# 8. Toolchains: not shipped, checked by doctor
+# 6. Toolchains: not shipped, checked by doctor
 ship = [f for f in files if re.search(r'(^|/)(android-ndk|platform-tools|dotnet)(/|$)', f) or f.startswith('tools/')]
 check('no toolchain committed', not ship, ', '.join(ship[:5]))
 tc = (R / 'porter/toolchain.py').read_text(encoding='utf-8')
 check('doctor checks NDK, .NET, adb, keys', all(w in tc for w in ('ndk', 'dotnet', 'adb', 'keys')))
 
-# 9. Keys and game files never in the repository
+# 7. Keys and game files never in the repository
 leak = [f for f in files if re.search(r'\.(nsp|nsz|xci|nca|keys)$|prod\.keys|title\.keys|signing-key', f, re.I)]
 check('no keys, game files or signing keys committed', not leak, ', '.join(leak))
 gen = [f for f in files if Path(f).name in ('game_profile.h', 'android_profile.h')]
 check('generated profile headers not committed', not gen, ', '.join(gen))
 
-# 10. Repository layout
-for d in ('docs/ARCHITECTURE.md', 'porter', 'gui', 'devtools', 'packaging/build_bundle.py', 'packaging/nx2android.spec', 'packaging/nx2android.py', 'packaging/INSTALL.md', 'tests', 'requirements.txt', 'probes', 'nxnative', 'RESEARCH.md'):
+# 8. Repository layout
+for d in ('docs/ARCHITECTURE.md', 'porter', 'devtools', 'packaging/INSTALL.md', 'tests', 'requirements.txt', 'probes', 'nxnative', 'RESEARCH.md'):
     if not (R / d).exists(): check(f'layout: {d}', False)
-check('repository layout as documented', all((R / d).exists() for d in ('docs/ARCHITECTURE.md', 'porter', 'gui', 'devtools', 'packaging/build_bundle.py', 'packaging/nx2android.spec', 'packaging/nx2android.py', 'packaging/INSTALL.md', 'tests', 'requirements.txt', 'probes', 'nxnative', 'RESEARCH.md')))
+check('repository layout as documented', all((R / d).exists() for d in ('docs/ARCHITECTURE.md', 'porter', 'devtools', 'packaging/INSTALL.md', 'tests', 'requirements.txt', 'probes', 'nxnative', 'RESEARCH.md')))
 check('no scripts/ folder left at the root', not any(f.startswith('scripts/') for f in files))
 req = (R / 'requirements.txt').read_text(encoding='utf-8').lower()
 check('requirements.txt has lz4, capstone, pillow, PySide6', all(m in req for m in ('lz4', 'capstone', 'pillow', 'pyside6')))
 
-# 10b. Distribution: the launcher only dispatches (to the GUI, `-m porter`, or a tool's script), and the bundle takes only committed nxnative files
-launcher = (R / 'packaging/nx2android.py').read_text(encoding='utf-8')
-check('packaging/nx2android.py only dispatches', not ({i.split('.')[0] for i in imports('packaging/nx2android.py')} - {'multiprocessing', 'os', 'runpy', 'sys', 'ctypes', 'gui'}))
-check('the bundle copies only committed nxnative files', "tracked('nxnative')" in (R / 'packaging/build_bundle.py').read_text(encoding='utf-8'))
+# 8b. Distribution: the frozen porter finds nxnative beside the executable
 check('frozen porter finds nxnative beside the executable', "frozen" in (R / 'porter/paths.py').read_text(encoding='utf-8'))
 
-# 11. devtools: the device from device.json / NX2A_DEVICE, device.json not committed
+# 9. devtools: the device from device.json / NX2A_DEVICE, device.json not committed
 dt = [f for f in files if f.startswith('devtools/') and f.endswith('.py')]
 hard = [f for f in dt if re.search(r'192\.168\.\d+\.\d+|org\.nx2a\.neo\b', strip_py((R / f).read_text(encoding='utf-8')))]
 check('devtools/ has no hard-coded device or package', not hard, ', '.join(hard))

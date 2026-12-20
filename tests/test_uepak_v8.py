@@ -4,6 +4,7 @@ import os
 import ntpath
 import posixpath
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -37,32 +38,34 @@ def archive_v1(record):
     return struct.pack('<Ii', 1, 1) + bytes(20) + struct.pack('<QIIB', 0, len(compressed), len(record), 0) + compressed
 
 
-def pak_fixture(path, archive, method_bytes=1, compress_pak=False, *, deleted=False, version=8):
+def pak_fixture(path, archive, method_bytes=1, compress_pak=False, *, deleted=False, version=8, extra=(), method=None, methods=None, blob=None):
     def fstr(text):
         text = text.encode() + b'\0'
         return struct.pack('<i', len(text)) + text
 
     method_fmt = 'B' if method_bytes == 1 else 'I'
     plain_header = 49 + method_bytes
-    blob = zlib.compress(archive) if compress_pak else archive
-    method = 2 if compress_pak else 0
+    blob = blob if blob is not None else (zlib.compress(archive) if compress_pak else archive)
+    method = method if method is not None else 2 if compress_pak else 0
     head = plain_header + 20
     blocks = struct.pack('<IQQ', 1, head, head + len(blob)) if method else b''
 
     payload = bytearray()
-    index = bytearray(fstr('../../../') + struct.pack('<i', 2))
     # A non-shader entry precedes the archive to check entry boundaries and a nonzero file offset.
-    for name, raw, data, slot, table, flags in [
-        ('Content/Dummy.bin', b'placeholder', b'placeholder', 0, b'', 0),
-        (ARCHIVE, archive, blob, method, blocks, 2 if deleted else 0),
-    ]:
+    entries = [('Content/Dummy.bin', b'placeholder', b'placeholder', 0, b'', 0)]
+    entries += [(name, data, data, 0, b'', 0) for name, data in extra]
+    entries.append((ARCHIVE, archive, blob, method, blocks, 2 if deleted else 0))
+    index = bytearray(fstr('../../../') + struct.pack('<i', len(entries)))
+    for name, raw, data, slot, table, flags in entries:
         entry = struct.pack('<QQ' + method_fmt + '20s', len(data), len(raw), slot, bytes(20)) + table
         entry += struct.pack('<BI', flags, len(raw) if slot else 0)
         index += fstr(name) + struct.pack('<Q', len(payload)) + entry
         payload += bytes(8) + entry + data
-    methods = [b'Gzip', b'Zlib', b'', b''] + ([b''] if method_bytes == 4 else [])
+    methods = methods if methods is not None else [b'Gzip', b'Zlib', b'', b''] + ([b''] if method_bytes == 4 else [])
     footer = struct.pack('<BIIQQ20s', 0, 0x5A6F12E1, version, len(payload), len(index), bytes(20))
-    if version == 8:
+    if version == 7:
+        footer = bytes(16) + footer   # the encryption key GUID in front; no compression method names
+    elif version == 8:
         footer = bytes(16) + footer + b''.join(name.ljust(32, b'\0') for name in methods)
     path.write_bytes(payload + index + footer)
 
@@ -115,6 +118,101 @@ class UnrealV8(unittest.TestCase):
                 self.assertTrue(row.endswith(f'/Game-Switch.pak#{ARCHIVE}#UE0'), row)
                 self.assertTrue((root / 'pkg/vs_game.bin').read_bytes().startswith(b'BTCDBTCD'))
 
+    def test_v7_pak_reads_inline_shaders_and_delete_records(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            pak = root / 'Game-Switch.pak'
+            payload = struct.pack('<I', len(shader())) + shader()
+            pak_fixture(pak, payload, 4, version=7)
+            with open(pak, 'rb') as f:
+                self.assertEqual(uepak.pak_version(f), 7)
+            pack = uepak.Pak(pak)
+            self.assertEqual((pack.version, pack.methods[:4]), (7, ['Zlib', 'Gzip', 'LZ5', 'Custom']))
+            with pack.f:
+                self.assertEqual(pack.read(ARCHIVE), payload)
+            self.assertEqual(sorted(n for n, _ in pack.legacy_shader_entries()), ['Content/Dummy.bin', ARCHIVE])   # inline shaders, as version 4
+            dropped = root / 'Game-Switch_P.pak'
+            pak_fixture(dropped, b'', 4, deleted=True, version=7)
+            pack = uepak.Pak(dropped)
+            self.assertEqual(pack.deleted, {ARCHIVE})
+            self.assertNotIn(ARCHIVE, pack.files)
+            pack.f.close()   # Windows cannot remove the temporary folder while the pak is open
+
+    def test_v7_shader_split_runs_offline(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            romfs, exefs = root / 'RomFS', root / 'ExeFS'
+            romfs.mkdir()
+            exefs.mkdir()
+            nvn_main(exefs / 'main')
+            pak = romfs / 'Game-Switch.pak'
+            pak_fixture(pak, struct.pack('<I', len(shader())) + shader(), 4, version=7)
+            sources = profile_guess.build_sources(exefs, romfs, ['main'])
+            self.assertFalse(sources['ue_decode'][0])
+            self.assertFalse(sources['ue_legacy'][0])
+            profile = root / 'profile' / '0100000000AAA000'
+            profile.mkdir(parents=True)
+            (profile / 'game.tsv').write_text('shader_groups\tShaderArchive-=game\nshader_note\tSynthetic Unreal v7\n', encoding='utf-8')
+            env = dict(os.environ, DM_GAME=profile.name, DM_GAMES_DIR=str(profile.parent), J='1', PYTHONUTF8='1',
+                       DM_GLSLC_CAPTURE='', DM_UE_SHADERS='', DM_SPLIT_AOC='')
+            args = [sys.executable, str(SPLIT), str(romfs), str(exefs / 'main'), str(root / 'pkg'),
+                    str(root / 'map.tsv'), str(root / 'facts.tsv'), str(root / 'pairs.tsv')]
+            run = subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            row, = (root / 'map.tsv').read_text(encoding='utf-8').splitlines()[3:]
+            self.assertTrue(row.startswith('vs_game.bin\t0\tvertex\t'), row)
+            self.assertTrue(row.endswith(f'/Game-Switch.pak#{ARCHIVE}#UE4'), row)
+            self.assertTrue((root / 'pkg/vs_game.bin').read_bytes().startswith(b'BTCDBTCD'))
+
+    def test_v8_finds_shaders_kept_inline_in_packages(self):
+        """A v8 pak with no .ushaderbytecode (Trials of Mana) keeps them inline: the engine's GlobalShaderCache and each material's .uexp are read as UE 4.18's packages are"""
+        spec = importlib.util.spec_from_file_location('shader_split_v8_inline', SPLIT)
+        split = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(os.environ, {'DM_GAME': '0100000000010000'}):
+            spec.loader.exec_module(split)
+        def inline(record):
+            stream = zlib.compress(record)
+            return struct.pack('<I', len(stream)) + stream
+        pixel = bytearray(shader()); pixel[:6] = b'LSLGSP'; pixel[0x30] = 2
+        with tempfile.TemporaryDirectory() as tmp:
+            pak = Path(tmp) / 'Game-Switch.pak'
+            pak_fixture(pak, archive_v1(shader()), 4, extra=[
+                ('Engine/GlobalShaderCache-GLSL_SWITCH.bin', inline(shader())),
+                ('Content/Materials/M.uexp', inline(bytes(pixel))),
+                ('Content/Other.uasset', inline(shader()))])
+            pack = uepak.Pak(pak)
+            with pack.f:
+                names = [name for name, _ in pack.legacy_shader_entries()]
+                self.assertEqual(names, ['Engine/GlobalShaderCache-GLSL_SWITCH.bin', 'Content/Materials/M.uexp', ARCHIVE])
+                output = []
+                with mock.patch.dict(split._PAKS, {str(pak): pack}):
+                    split.ue_legacy_shaders(str(pak), pak.name, names, output)
+            self.assertEqual([stage for _, stage, _, _ in output], ['vs', 'ps', 'vs'])
+            self.assertEqual([label.rsplit('#', 1)[-1] for label, *_ in output], ['UE4', 'UE4', 'UE0'])
+            self.assertIn('GlobalShaderCache-GLSL_SWITCH.bin#UE4', output[0][0])
+            self.assertIn('Materials/M.uexp#UE4', output[1][0])
+
+    def test_v8_pak_with_zstd_blocks_reads_through_pak_read(self):
+        """BRAVELY DEFAULT II: a version 8 pak whose footer names Zstd — Pak.read decodes the blocks (compression.zstd on Python 3.14, backports.zstd or zstandard elsewhere)"""
+        try:
+            from compression import zstd
+        except ImportError:
+            try:
+                from backports import zstd
+            except ImportError:
+                try:
+                    import zstandard
+                except ImportError:
+                    self.skipTest('no zstd decoder module here')
+        record = shader()
+        with tempfile.TemporaryDirectory() as tmp:
+            pak = Path(tmp) / 'Sunrise-E-Switch.pak'
+            pak_fixture(pak, record, 1, method=2, methods=[b'Gzip', b'Zstd', b'', b''], blob=zstd.compress(record))
+            pack = uepak.Pak(pak)
+            self.assertEqual(pack.methods[1], 'Zstd')
+            with pack.f:
+                self.assertEqual(pack.read(ARCHIVE), record)
+
     def test_legacy_labels_preserve_v4_windows_profile_paths(self):
         spec = importlib.util.spec_from_file_location('shader_split_legacy_labels', SPLIT)
         split = importlib.util.module_from_spec(spec)
@@ -132,10 +230,11 @@ class UnrealV8(unittest.TestCase):
                         output = []
                         split.ue_legacy_shaders(str(pak), pak.name, [ARCHIVE], output)
                     label, stage, control, code = output[0]
-                    expected = '../../../' + ARCHIVE if version == 4 and paths is ntpath else ARCHIVE
-                    if version == 4 and paths is ntpath:
-                        expected = expected.replace('/', '\\')
-                    self.assertEqual(label, f'/Game-Switch.pak#{expected}#UE{4 if version == 4 else 0}')
+                    if version == 4:   # a version 4 label follows the host's separators (the Mac-written DRAGON QUEST XI S tables; the device decode's own labels are posix, ue_legacy_decoded)
+                        expected = re.sub(r"^(\.\./)+", "", paths.normpath('../../../' + ARCHIVE))   # the same cut of the mount's leading .. the split itself applies
+                        self.assertEqual(label, f'/Game-Switch.pak#{expected}#UE4')
+                    else:              # a version 8 library's label is posix on every host
+                        self.assertEqual(label, f'/Game-Switch.pak#{ARCHIVE}#UE0')
                     self.assertEqual(stage, 'vs')
                     self.assertEqual(len(control), 0x880)
                     self.assertEqual(len(code), 0x70)
@@ -155,6 +254,14 @@ class UnrealV8(unittest.TestCase):
                     split.ue_legacy_shaders(str(pak), pak.name, [ARCHIVE], [])
         self.assertIn('[RED]', str(stopped.exception))
         self.assertIn('version 1 shader library', str(stopped.exception))
+
+    def test_invalid_compression_method_names_the_pak(self):
+        for method in (3, 9):   # an empty method slot, and one past the footer's list
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as tmp:
+                pak = Path(tmp) / 'Game-Switch.pak'
+                pak_fixture(pak, archive_v1(shader()), compress_pak=True, method=method)
+                with self.assertRaisesRegex(ValueError, f'Game-Switch.pak: invalid compression method {method} on {ARCHIVE}'):
+                    uepak.Pak(pak)
 
     def test_archive_v1_checks_version_ranges_and_zlib_size(self):
         record = shader()

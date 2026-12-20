@@ -11,17 +11,18 @@ data class RuntimeUpdateResult(val success: Boolean, val reason: String = "")
 
 /**
  * Executes only rebuild-runtime; a successful process must also report the requested pack. The rebuild
- * always carries --allow-profile-drift: a pack whose recorded profile no longer matches any candidate is
- * rebuilt with the profile the game has now, without asking — the loading page carries the hint that a
- * misbehaving game is ported again.
+ * uses the profile the pack itself carries (the porter keeps a copy in the pack), with no fingerprint
+ * check and no confirmation step — the loading page carries the hint that a misbehaving game is ported
+ * again.
  */
 class RuntimeCompiler @Inject constructor(private val guestLauncher: GuestProcessLauncher) {
-    fun rebuild(pack: String, noLsfg: Boolean = !BuildConfig.NX_LSFG,
+    fun rebuild(pack: String,
+                config: String = "",
                 log: (String) -> Unit): RuntimeUpdateResult {
         var committed = false
         var reason = ""
         return try {
-            val process = guestLauncher.guest(args(pack, noLsfg))
+            val process = guestLauncher.guest(args(pack, config))
             process.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
                     val event = PortEvents.parse(line)
@@ -51,11 +52,10 @@ class RuntimeCompiler @Inject constructor(private val guestLauncher: GuestProces
     }
 
     companion object {
-        fun args(pack: String, noLsfg: Boolean): List<String> {
-            val args = mutableListOf("-m", "porter", "rebuild-runtime", pack, "--progress", "json")
-            if (noLsfg) args.add("--no-lsfg")
-            // the profile the game has now is always the one a rebuild uses (no confirmation step)
-            args.add("--allow-profile-drift")
+        /** config：构建核心（configs/ 下的文件夹名）；空 = 沿用数据包记录的那一份（porter 自己解析） */
+        fun args(pack: String, config: String = ""): List<String> {
+            val args = mutableListOf("-m", "porter.phone_cli", "rebuild-runtime", pack, "--progress", "json")
+            if (config.isNotBlank()) args += listOf("--config", config.trim())
             return args
         }
     }

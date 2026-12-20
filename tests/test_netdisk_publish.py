@@ -44,8 +44,8 @@ class LatestRelease(unittest.TestCase):
 
     def test_the_latest_release_is_the_one_that_was_cut_last(self):
         answer = [{'tag_name': 'v0.4.1-alpha02', 'draft': False,
-                   'assets': [{'name': 'nx2android-v0.4.1-alpha02.apk', 'size': 273313264,
-                               'digest': 'sha256:abc'}, {'name': 'nx2a-profiles-r1-bf1e4edd.zip', 'size': 96160472}]}]
+                   'assets': [{'name': 'nx2arm-v0.4.1-alpha02.apk', 'size': 273313264,
+                               'digest': 'sha256:abc'}, {'name': 'nx2arm-profiles-r1-bf1e4edd.zip', 'size': 96160472}]}]
         original = release.gh
         release.gh = lambda args, timeout=None: json.dumps(answer)
         try:
@@ -54,7 +54,7 @@ class LatestRelease(unittest.TestCase):
             release.gh = original
         self.assertEqual(r.tag, 'v0.4.1-alpha02')
         self.assertEqual([a.name for a in r.assets],
-                         ['nx2android-v0.4.1-alpha02.apk', 'nx2a-profiles-r1-bf1e4edd.zip'])
+                         ['nx2arm-v0.4.1-alpha02.apk', 'nx2arm-profiles-r1-bf1e4edd.zip'])
         self.assertEqual(r.assets[0].digest, 'sha256:abc')
 
     def test_a_draft_is_not_a_release(self):
@@ -117,7 +117,7 @@ class WaitingForTheFiles(unittest.TestCase):
     """A release is published before the build that its tag started attaches the files"""
 
     def test_a_release_that_carries_the_apk_is_not_waited_for(self):
-        r = release.Release('v1', [Asset(name='nx2android-v1.apk', size=1)])
+        r = release.Release('v1', [Asset(name='nx2arm-v1.apk', size=1)])
         original = release.by_tag
         release.by_tag = lambda repo, tag: r
         try:
@@ -127,8 +127,8 @@ class WaitingForTheFiles(unittest.TestCase):
 
     def test_the_wait_ends_when_the_apk_is_there_and_the_files_stop_changing(self):
         empty = release.Release('v1', [])
-        with_apk = release.Release('v1', [Asset(name='nx2android-v1.apk', size=1),
-                                          Asset(name='nx2a-profiles-r1-abcdef12.zip', size=2)])
+        with_apk = release.Release('v1', [Asset(name='nx2arm-v1.apk', size=1),
+                                          Asset(name='nx2arm-profiles-r1-abcdef12.zip', size=2)])
         answers = [empty, with_apk, with_apk]
         original, original_sleep = release.by_tag, time.sleep
         release.by_tag = lambda repo, tag: answers.pop(0)
@@ -138,12 +138,12 @@ class WaitingForTheFiles(unittest.TestCase):
         finally:
             release.by_tag, time.sleep = original, original_sleep
         self.assertEqual([a.name for a in got.assets],
-                         ['nx2android-v1.apk', 'nx2a-profiles-r1-abcdef12.zip'])
+                         ['nx2arm-v1.apk', 'nx2arm-profiles-r1-abcdef12.zip'])
 
     def test_a_release_without_an_apk_is_not_published(self):
         original = release.gh
         release.gh = lambda args, timeout=None: json.dumps([{'tag_name': 'v1', 'draft': False,
-                                                              'assets': [{'name': 'nx2a-profiles.zip', 'size': 1}]}])
+                                                              'assets': [{'name': 'nx2arm-profiles.zip', 'size': 1}]}])
         try:
             with self.assertRaises(release.ReleaseError) as caught:
                 pipeline.publish(out=lambda m: None)
@@ -156,7 +156,7 @@ class Pipeline(unittest.TestCase):
     """The fan-out"""
 
     def _assets(self):
-        return [Asset(name='nx2android-v1.apk', size=1)]
+        return [Asset(name='nx2arm-v1.apk', size=1)]
 
     def test_one_netdisk_that_falls_over_does_not_hold_the_others_back(self):
         good = FakeTarget('good')
@@ -168,7 +168,7 @@ class Pipeline(unittest.TestCase):
         results = pipeline.run(ready, self._assets(), out=lambda m: None)
         states = {r.name: r.state for r in results}
         self.assertEqual(states, {'good': 'ok', 'broken': 'failed'})
-        self.assertEqual(good.published, ['nx2android-v1.apk'])
+        self.assertEqual(good.published, ['nx2arm-v1.apk'])
 
     def test_a_netdisk_without_a_cookie_is_skipped_and_the_others_still_go(self):
         good = FakeTarget('good')
@@ -183,7 +183,7 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(failed, 1)
 
     def test_the_exit_code_tells_whether_every_netdisk_went_well(self):
-        assets = [Asset(name='nx2android-v1.apk', size=1)]
+        assets = [Asset(name='nx2arm-v1.apk', size=1)]
 
         def fake_latest(repo):
             return release.Release('v1', assets)

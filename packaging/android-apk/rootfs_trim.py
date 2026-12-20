@@ -37,7 +37,7 @@ ROOTS = ['usr/bin/python3.13', 'usr/bin/bash', 'usr/bin/sh',
 # too: their libraries are the rootfs's, so they belong to the closure (their paths are relative to the tree
 # that holds them).
 EXT_ROOTS = ['toolchain/clang/bin/clang', 'toolchain/clang/bin/ld.lld', 'toolchain/clang/bin/llvm-strip',
-             'toolchain/bin/glslc', 'tool/nxnative/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate',
+             'toolchain/bin/glslc',
              'tool/tools/nx_extract/nx_extract', 'tool/tools/dmsh_xlate/dmsh_xlate']
 
 # The programs that stay in the rootfs: the shell, the coreutils and a few tools. Everything else in /usr/bin is
