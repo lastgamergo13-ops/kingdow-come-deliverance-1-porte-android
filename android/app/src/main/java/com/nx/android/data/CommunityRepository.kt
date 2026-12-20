@@ -1,9 +1,13 @@
 package com.nx.android.data
 
+import android.content.Context
 import com.nx.android.core.storage.AppPaths
 import com.nx.android.domain.CommunityPackages
 import java.io.File
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
+import java.io.InputStream
+import java.security.MessageDigest
 import java.net.HttpURLConnection
 import java.net.URL
 import javax.inject.Inject
@@ -29,16 +33,19 @@ class CommunityRepository(
     private val fetchText: (String) -> String?,
     private val fetchFile: (String, File, (Float) -> Unit, () -> Boolean) -> Result<File>,
     private val now: () -> Long,
+    /** A file of the community packages the APK carries (assets/community/): the list and one zip per game */
+    private val bundled: (String) -> InputStream? = { null },
 ) {
 
     @Inject
-    constructor(paths: AppPaths) : this(
+    constructor(paths: AppPaths, @ApplicationContext context: Context) : this(
         cacheDir = File(paths.files, "community"),
         configsDir = paths.configs,
         workDir = File(paths.tmp, "community"),
         fetchText = ::httpText,
         fetchFile = ProfilesDownloader::download,
         now = { System.currentTimeMillis() },
+        bundled = { name -> try { context.assets.open("community/$name") } catch (e: IOException) { null } },
     )
 
     /** The list as the page shows it: fresh from the site, or the cache when the network is away (stale) */
@@ -67,7 +74,7 @@ class CommunityRepository(
      * broken answer) falls back to the cache however old it is - browsing the last list beats no list.
      */
     fun readIndex(refresh: Boolean): Result<Index> {
-        val cached = readCache()
+        val cached = readCache() ?: seedFromBundle()
         if (!refresh && cached != null && CommunityPackages.isFresh(cached.first, now())) {
             return Result.success(Index(cached.second, stale = false))
         }
@@ -94,6 +101,8 @@ class CommunityRepository(
         cancelled: () -> Boolean,
     ): Result<File> {
         val dest = File(workDir, "${game.tid}.zip")
+        // the automatic route is the copy the APK carries (no network); a picked route fetches the newest from the internet
+        if (route.auto && copyBundled(game.tid, dest) != null) return Result.success(dest)
         var last: Result<File>? = null
         for (url in route.urls) {
             if (cancelled()) break
@@ -142,6 +151,43 @@ class CommunityRepository(
             .filter { it.name.substringAfterLast("--") == CommunityPackages.LABEL }
             .map { it.game }
             .toSet()
+
+    /**
+     * Lands every community package the APK carries that is not here yet (once per list the APK carries): the
+     * app starts with its community configs installed and the page works without a network. A config that is
+     * already here (the same, or another one for the game) is left as it is.
+     */
+    fun installBundled() {
+        val text = runCatching { bundled("games.json")?.use { it.bufferedReader().readText() } }.getOrNull() ?: return
+        val games = CommunityPackages.parseIndex(text) ?: return
+        val stamp = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }.take(12)
+        val marker = File(cacheDir, ".bundled-$stamp")
+        if (marker.exists()) return
+        for (g in games) {
+            if (copyBundled(g.tid, File(workDir, "${g.tid}.zip")) == null) continue
+            runCatching { import(g.tid, replace = false) }
+        }
+        runCatching { cacheDir.mkdirs(); marker.writeText("") }
+    }
+
+    /** The list the APK carries: the first list of a phone that never fetched one (fresh, so the page needs no network) */
+    private fun seedFromBundle(): Pair<Long, List<CommunityPackages.Game>>? {
+        val text = runCatching { bundled("games.json")?.use { it.bufferedReader().readText() } }.getOrNull() ?: return null
+        val games = CommunityPackages.parseIndex(text) ?: return null
+        writeCache(text)
+        return now() to games
+    }
+
+    private fun copyBundled(tid: String, dest: File): File? {
+        try {
+            val input = bundled("$tid.zip") ?: return null
+            dest.parentFile?.mkdirs()
+            input.use { i -> dest.outputStream().use { o -> i.copyTo(o) } }
+            return dest
+        } catch (e: IOException) {
+            return null
+        }
+    }
 
     private fun readCache(): Pair<Long, List<CommunityPackages.Game>>? {
         val text = runCatching { if (indexFile.isFile) indexFile.readText() else null }.getOrNull() ?: return null

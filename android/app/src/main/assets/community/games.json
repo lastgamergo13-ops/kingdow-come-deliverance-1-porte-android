@@ -1,0 +1,667 @@
+[
+ {
+  "tid": "01000AE025452000",
+  "name_en": "Winning Post 10 2026",
+  "name_zh": "赛马大亨10 2026",
+  "description": "Fixes Winning Post 10 2026 (v1.0.4, KTGL / FPackages, SDK 20): DM_NVN_CPU_TEX3D_FIRST_USE uploads the…",
+  "cheats": false,
+  "added": "2026-12-08",
+  "source": {
+   "kind": "issue",
+   "label": "nx2arm#262",
+   "url": "https://github.com/zFitness/nx2arm/issues/262"
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "verified",
+  "profile": 6,
+  "overlay": 4,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01000AE025452000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01000AE025452000"
+ },
+ {
+  "tid": "01001E9023920000",
+  "name_en": "Trails in the Sky 1st Chapter (Asian release, v1.0.7)",
+  "name_zh": "英雄传说 空之轨迹 the 1st（亚洲版 1.0.7）",
+  "description": "Fixes the missing buildings/road signs of 하늘의 궤적 the 1st (01001E9023920000 1.0.7) by landing all three parts…",
+  "cheats": false,
+  "added": "2026-12-05",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "verified",
+  "profile": 10,
+  "overlay": 0,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01001E9023920000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01001E9023920000"
+ },
+ {
+  "tid": "0100277011F1A000",
+  "name_en": "Super Mario Bros. 35",
+  "name_zh": "超级马里奥35",
+  "description": "Fixes the nn::time::ClaimPeriodicBenefitWithUserSystemClock boot abort for Super Mario Bros.…",
+  "cheats": false,
+  "added": "2026-12-05",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "verified",
+  "profile": 8,
+  "overlay": 52,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/0100277011F1A000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=0100277011F1A000"
+ },
+ {
+  "tid": "01002C9022770000",
+  "name_en": "Trails in the Sky 1st Chapter",
+  "name_zh": "英雄传说 空之轨迹 the 1st",
+  "description": "2026-12-03: profile tables updated to the player v2 set for update 1.0.8 (nx2arm#240); the overlay from…",
+  "cheats": false,
+  "added": "2026-12-02",
+  "source": {
+   "kind": "issue",
+   "label": "nx2arm#240",
+   "url": "https://github.com/zFitness/nx2arm/issues/240"
+  },
+  "version": "0.4.1@99c66f25",
+  "status": "verified",
+  "profile": 10,
+  "overlay": 16,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01002C9022770000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01002C9022770000"
+ },
+ {
+  "tid": "01002EF01A316000",
+  "name_en": "Brotato",
+  "name_zh": "土豆兄弟",
+  "description": "Brotato 1.1.15.4 (v851968, Godot 3.6.1) booted to a black screen with sound and, once the shaders were in, a…",
+  "cheats": false,
+  "added": "2026-12-03",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "verified",
+  "profile": 8,
+  "overlay": 10,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01002EF01A316000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01002EF01A316000"
+ },
+ {
+  "tid": "01003EF007ABA000",
+  "name_en": "Minecraft: Story Mode - Season Two",
+  "name_zh": "我的世界:故事模式 第二季",
+  "description": "Fixes Minecraft: Story Mode - Season Two (v1.0.0, Telltale Tool, NintendoSDK 4.5.0): the shaders sit in…",
+  "cheats": false,
+  "added": "2026-12-08",
+  "source": {
+   "kind": "issue",
+   "label": "nx2arm#264",
+   "url": "https://github.com/zFitness/nx2arm/issues/264"
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "verified",
+  "profile": 0,
+  "overlay": 1,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01003EF007ABA000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01003EF007ABA000"
+ },
+ {
+  "tid": "0100453019AA8000",
+  "name_en": "Xenoblade Chronicles X: Definitive Edition",
+  "name_zh": "异度神剑 X 决定版",
+  "description": "Xenoblade Chronicles X DE: stage-5 compute read + shader tables taken as split (older reader)",
+  "cheats": false,
+  "added": "2026-12-10",
+  "source": {
+   "kind": "issue",
+   "label": "nx2arm#276",
+   "url": "https://github.com/zFitness/nx2arm/issues/276"
+  },
+  "version": "0.5.0-alpha01",
+  "status": "verified",
+  "profile": 0,
+  "overlay": 2,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/0100453019AA8000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=0100453019AA8000"
+ },
+ {
+  "tid": "010059C002AC2000",
+  "name_en": "Minecraft: Story Mode - The Complete Adventure",
+  "name_zh": "我的世界:故事模式 完整版",
+  "description": "Fixes Minecraft: Story Mode - The Complete Adventure (v1.0.0, Telltale Tool, NintendoSDK 0.12.17): the…",
+  "cheats": false,
+  "added": "2026-12-08",
+  "source": {
+   "kind": "issue",
+   "label": "nx2arm#263",
+   "url": "https://github.com/zFitness/nx2arm/issues/263"
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "verified",
+  "profile": 5,
+  "overlay": 6,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/010059C002AC2000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=010059C002AC2000"
+ },
+ {
+  "tid": "01006DC010326000",
+  "name_en": "BRAVELY DEFAULT II",
+  "name_zh": "勇气默示录II",
+  "description": "Fixes Bravely Default II (US v0): pak version 8 with Zstd blocks and inline shaders now splits (33,335…",
+  "cheats": false,
+  "added": "2026-12-07",
+  "source": {
+   "kind": "issue",
+   "label": "nx2arm#257",
+   "url": "https://github.com/zFitness/nx2arm/issues/257"
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "verified",
+  "profile": 4,
+  "overlay": 3,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01006DC010326000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01006DC010326000"
+ },
+ {
+  "tid": "01006FE005B6E000",
+  "name_en": "Sky Force Reloaded",
+  "name_zh": "傲气雄鹰重载",
+  "description": "Cheats tab (the menu's sixth) in the on-screen gamepad's pause menu: Enable cheats master switch (off at…",
+  "cheats": true,
+  "added": "2026-12-08",
+  "source": {
+   "kind": "pr",
+   "label": "PR #475",
+   "url": "https://github.com/shirai91/nx2android/pull/475"
+  },
+  "version": "0.4.1",
+  "status": "verified",
+  "profile": 8,
+  "overlay": 25,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01006FE005B6E000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01006FE005B6E000"
+ },
+ {
+  "tid": "0100A8E016236000",
+  "name_en": "Kirby's Dream Buffet",
+  "name_zh": "卡比的美食节",
+  "description": "Kirby's Dream Buffet 1.0.0 (SDK 13.3.0, HAL Laboratory engine with Basil scripts, 4503 shaders) crashed 5.86…",
+  "cheats": false,
+  "added": "2026-12-05",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "verified",
+  "profile": 9,
+  "overlay": 3,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/0100A8E016236000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=0100A8E016236000"
+ },
+ {
+  "tid": "0100B3F000BE2000",
+  "name_en": "Pokkén Tournament DX",
+  "name_zh": "宝可梦铁拳DX",
+  "description": "Fixes POKKÉN TOURNAMENT DX imported pack: repoints env.txt Turnip driver + shared font to this app, merges 14…",
+  "cheats": false,
+  "added": "2026-12-04",
+  "source": {
+   "kind": "issue",
+   "label": "nx2arm#241",
+   "url": "https://github.com/zFitness/nx2arm/issues/241"
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "verified",
+  "profile": 0,
+  "overlay": 28,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/0100B3F000BE2000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=0100B3F000BE2000"
+ },
+ {
+  "tid": "0100B9C012706000",
+  "name_en": "Jump Rope Challenge",
+  "name_zh": "跳绳挑战",
+  "description": "Jump Rope Challenge 1.2.0 (Unity 2019.3.14f1 IL2CPP) crashed 1.67 s into boot, before the first frame:…",
+  "cheats": false,
+  "added": "2026-12-05",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "verified",
+  "profile": 0,
+  "overlay": 1,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/0100B9C012706000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=0100B9C012706000"
+ },
+ {
+  "tid": "0100BDC00A664000",
+  "name_en": "KAMEN RIDER CLIMAX SCRAMBLE",
+  "name_zh": "假面骑士巅峰乱斗",
+  "description": "Fixes crash on launch for KAMEN RIDER CLIMAX SCRAMBLE: null-check cut in the IL2CPP boot asset-loader…",
+  "cheats": false,
+  "added": "2026-12-04",
+  "source": {
+   "kind": "issue",
+   "label": "nx2arm#242",
+   "url": "https://github.com/zFitness/nx2arm/issues/242"
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "verified",
+  "profile": 9,
+  "overlay": 2,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/0100BDC00A664000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=0100BDC00A664000"
+ },
+ {
+  "tid": "0100FB701C48C000",
+  "name_en": "Tale of Immortal",
+  "name_zh": "鬼谷八荒",
+  "description": "Fixes the launch crash 0.4 s into nnMain (the provisional profile's alias region was exhausted): mem_reserve…",
+  "cheats": false,
+  "added": "2026-12-02",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@9838a1a8",
+  "status": "verified",
+  "profile": 8,
+  "overlay": 0,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/0100FB701C48C000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=0100FB701C48C000"
+ },
+ {
+  "tid": "01002A000CD48000",
+  "name_en": "Resident Evil 6",
+  "name_zh": "生化危机6",
+  "description": "Fixes the rewrite-stage jump table assertion (jump_offsets grows a 32-instruction window: census 1 rejected…",
+  "cheats": false,
+  "added": "2026-12-04",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@9838a1a8",
+  "status": "compile-verified",
+  "profile": 10,
+  "overlay": 2,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01002A000CD48000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01002A000CD48000"
+ },
+ {
+  "tid": "0100FD401AB0E000",
+  "name_en": "SHIN MEGAMI TENSEI V: VENGEANCE",
+  "name_zh": "真女神转生V 复仇",
+  "description": "Fixes the SMT5 Vengeance build: version-11 paks with the shaders inline in Oodle-compressed cooked packages…",
+  "cheats": false,
+  "added": "2026-12-07",
+  "source": {
+   "kind": "issue",
+   "label": "nx2arm#256",
+   "url": "https://github.com/zFitness/nx2arm/issues/256"
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "compile-verified",
+  "profile": 0,
+  "overlay": 3,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/0100FD401AB0E000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=0100FD401AB0E000"
+ },
+ {
+  "tid": "01000F1021FB0000",
+  "name_en": "DRAGON QUEST MONSTERS: The Withered World",
+  "name_zh": "勇者斗恶龙怪兽篇4",
+  "description": "Host takes over the SDK 21 audio-device entry (SetDeviceOutputVolumeAutoTuneModeEnabled, hle_audren.c) and…",
+  "cheats": false,
+  "added": "2026-12-04",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "pending",
+  "profile": 0,
+  "overlay": 3,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01000F1021FB0000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01000F1021FB0000"
+ },
+ {
+  "tid": "01001B300B9BE000",
+  "name_en": "Diablo III: Eternal Collection",
+  "name_zh": "暗黑破坏神3",
+  "description": "Diablo III: Eternal Collection (01001B300B9BE000) case file",
+  "cheats": false,
+  "added": "2026-12-05",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1",
+  "status": "pending",
+  "profile": 2,
+  "overlay": 2,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01001B300B9BE000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01001B300B9BE000"
+ },
+ {
+  "tid": "01001C500E72E000",
+  "name_en": "Dragon Quest Builders 2",
+  "name_zh": "创世小玩家2",
+  "description": "Player feedback after restoration: diagnostic host felt faster (status: open)",
+  "cheats": false,
+  "added": "2026-12-02",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@c66455cb",
+  "status": "pending",
+  "profile": 2,
+  "overlay": 7,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01001C500E72E000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01001C500E72E000"
+ },
+ {
+  "tid": "010024B00F9D0000",
+  "name_en": "Terraria",
+  "name_zh": "泰拉瑞亚",
+  "description": "Terraria (010024B00F9D0000) case file",
+  "cheats": false,
+  "added": "2026-12-02",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@c66455cb",
+  "status": "pending",
+  "profile": 0,
+  "overlay": 1,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/010024B00F9D0000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=010024B00F9D0000"
+ },
+ {
+  "tid": "010029B018432000",
+  "name_en": "Ghost Trick: Phantom Detective",
+  "name_zh": "",
+  "description": "",
+  "cheats": false,
+  "added": "2026-12-02",
+  "source": {
+   "kind": "pr",
+   "label": "PR #496",
+   "url": "https://github.com/shirai91/nx2android/pull/496"
+  },
+  "version": "0.4.1@99c66f25",
+  "status": "pending",
+  "profile": 8,
+  "overlay": 0,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/010029B018432000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=010029B018432000"
+ },
+ {
+  "tid": "01002CD00A51C000",
+  "name_en": "Baba Is You",
+  "name_zh": "",
+  "description": "",
+  "cheats": false,
+  "added": "2026-12-02",
+  "source": {
+   "kind": "pr",
+   "label": "PR #497",
+   "url": "https://github.com/shirai91/nx2android/pull/497"
+  },
+  "version": "0.4.1@99c66f25",
+  "status": "pending",
+  "profile": 8,
+  "overlay": 0,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01002CD00A51C000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01002CD00A51C000"
+ },
+ {
+  "tid": "01004B10157F2000",
+  "name_en": "Persona 5 Royal",
+  "name_zh": "女神异闻录5 皇家版",
+  "description": "Persona 5 Royal — Asian release (01004B10157F2000) case file",
+  "cheats": false,
+  "added": "2026-12-02",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@c66455cb",
+  "status": "pending",
+  "profile": 0,
+  "overlay": 6,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01004B10157F2000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01004B10157F2000"
+ },
+ {
+  "tid": "01004BE012954000",
+  "name_en": "Shadowverse: Champion's Battle",
+  "name_zh": "影之诗巅峰对决",
+  "description": "闇影詩章‧霸者之戰 (Shadowverse: Champion's Battle) (01004BE012954000) case file",
+  "cheats": false,
+  "added": "2026-12-02",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@c66455cb",
+  "status": "pending",
+  "profile": 0,
+  "overlay": 2,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01004BE012954000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01004BE012954000"
+ },
+ {
+  "tid": "01006C100EC08000",
+  "name_en": "Minecraft Dungeons",
+  "name_zh": "我的世界：地下城",
+  "description": "Minecraft Dungeons (01006C100EC08000) case file",
+  "cheats": false,
+  "added": "2026-12-02",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@c66455cb",
+  "status": "pending",
+  "profile": 2,
+  "overlay": 4,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01006C100EC08000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01006C100EC08000"
+ },
+ {
+  "tid": "01006C300E9F0000",
+  "name_en": "Dragon Quest XI S",
+  "name_zh": "勇者斗恶龙11S",
+  "description": "DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition (01006C300E9F0000) case file",
+  "cheats": false,
+  "added": "2026-12-05",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1",
+  "status": "pending",
+  "profile": 0,
+  "overlay": 2,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01006C300E9F0000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01006C300E9F0000"
+ },
+ {
+  "tid": "01007300020FA000",
+  "name_en": "Astral Chain",
+  "name_zh": "异界锁链",
+  "description": "ASTRAL CHAIN (01007300020FA000) case file",
+  "cheats": false,
+  "added": "2026-12-05",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "pending",
+  "profile": 0,
+  "overlay": 1,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01007300020FA000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01007300020FA000"
+ },
+ {
+  "tid": "01007B5017A12000",
+  "name_en": "Sifu",
+  "name_zh": "师父",
+  "description": "Fixes the Sifu build stopping at the rewrite stage: an adr/adrp inside an exclusive window is materialised…",
+  "cheats": false,
+  "added": "2026-12-05",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "pending",
+  "profile": 0,
+  "overlay": 1,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/01007B5017A12000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=01007B5017A12000"
+ },
+ {
+  "tid": "010092A0172E4000",
+  "name_en": "It Takes Two",
+  "name_zh": "双人成行",
+  "description": "",
+  "cheats": false,
+  "added": "2026-12-02",
+  "source": {
+   "kind": "pr",
+   "label": "PR zFitness/nx2androidX#44",
+   "url": "https://github.com/zFitness/nx2androidX/pull/44"
+  },
+  "version": "",
+  "status": "pending",
+  "profile": 9,
+  "overlay": 12,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/010092A0172E4000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=010092A0172E4000"
+ },
+ {
+  "tid": "0100A83022A22000",
+  "name_en": "Absolum",
+  "name_zh": "绝对魔权",
+  "description": "Fixes build-ID verification for Absolum v1.0.0+update 1.23 (v393216): tolerate an absent module, filter…",
+  "cheats": false,
+  "added": "2026-12-05",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@7f7871ab",
+  "status": "pending",
+  "profile": 2,
+  "overlay": 1,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/0100A83022A22000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=0100A83022A22000"
+ },
+ {
+  "tid": "0100C2500FC20000",
+  "name_en": "Splatoon 3",
+  "name_zh": "喷射战士3",
+  "description": "Splatoon 3 (0100C2500FC20000) case file",
+  "cheats": false,
+  "added": "2026-12-02",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@c66455cb",
+  "status": "pending",
+  "profile": 0,
+  "overlay": 2,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/0100C2500FC20000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=0100C2500FC20000"
+ },
+ {
+  "tid": "0100C5601A2E2000",
+  "name_en": "STAR OCEAN THE SECOND STORY R",
+  "name_zh": "星之海洋 第二个故事R",
+  "description": "STAR OCEAN THE SECOND STORY R (0100C5601A2E2000) case file",
+  "cheats": false,
+  "added": "2026-12-02",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@c66455cb",
+  "status": "pending",
+  "profile": 1,
+  "overlay": 3,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/0100C5601A2E2000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=0100C5601A2E2000"
+ },
+ {
+  "tid": "0100E8B028B54000",
+  "name_en": "Trails in the Sky the 2nd",
+  "name_zh": "空之轨迹 the 2nd",
+  "description": "空之轨迹 the 2nd 的档案表配置：profile/<tid>/ 十张表取本机工作档案，其中 shader_facts.tsv 重建为 9224 行（切分出的 compute 行 + 手工…",
+  "cheats": false,
+  "added": "2026-12-05",
+  "source": {
+   "kind": "user",
+   "label": "",
+   "url": ""
+  },
+  "version": "0.4.1@99c66f25",
+  "status": "pending",
+  "profile": 11,
+  "overlay": 0,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/0100E8B028B54000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=0100E8B028B54000"
+ },
+ {
+  "tid": "0100F3E024DFC000",
+  "name_en": "Another Eden Begins",
+  "name_zh": "",
+  "description": "",
+  "cheats": false,
+  "added": "2026-12-02",
+  "source": {
+   "kind": "pr",
+   "label": "PR #418",
+   "url": "https://github.com/shirai91/nx2android/pull/418"
+  },
+  "version": "0.4.1@99c66f25",
+  "status": "pending",
+  "profile": 8,
+  "overlay": 2,
+  "download": "https://github.com/zFitness/nx2a-config-packages/releases/download/snapshot/0100F3E024DFC000.zip",
+  "issue": "https://github.com/zFitness/nx2a-config-packages/issues?q=0100F3E024DFC000"
+ }
+]

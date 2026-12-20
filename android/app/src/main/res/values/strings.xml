@@ -976,7 +976,7 @@
     <string name="community_no_match">Nenhum jogo corresponde à busca</string>
     <string name="community_route_title">Escolher uma rota de download</string>
     <string name="community_route_auto">Automática</string>
-    <string name="community_route_auto_hint">Direto primeiro, os proxies quando falhar</string>
+    <string name="community_route_auto_hint">A cópia que já vem dentro do app (não precisa de internet)</string>
     <string name="community_route_direct">Direta</string>
     <string name="community_download">Baixar</string>
     <string name="community_imported">Importado</string>

@@ -984,7 +984,7 @@
     <string name="community_no_match">No games match the search</string>
     <string name="community_route_title">Choose a download route</string>
     <string name="community_route_auto">Auto</string>
-    <string name="community_route_auto_hint">Direct first, the proxies when it fails</string>
+    <string name="community_route_auto_hint">The copy that ships inside the app (no internet needed)</string>
     <string name="community_route_direct">Direct</string>
     <string name="community_download">Download</string>
     <string name="community_imported">Imported</string>
