@@ -1027,4 +1027,11 @@
     <string name="tutorial_upload_p3">The gate\'s red lines: no keys, no game files, no escaping paths; a binary main-patch is not a source fix and is not accepted.</string>
     <string name="tutorial_link_site">Game list and downloads: zfitness.github.io/nx2a-config-packages</string>
     <string name="tutorial_link_repo">The contribution guide (README): github.com/zFitness/nx2a-config-packages</string>
+    <string name="fgs_title">Frame generation (Lossless.dll)</string>
+    <string name="fgs_ready">Saved: the app copies the Lossless.dll into each game when it starts</string>
+    <string name="fgs_missing">There is no Lossless.dll yet. Choose one here (from Lossless Scaling 3.2.2 or newer).</string>
+    <string name="fgs_picker_title">Choose the Lossless.dll</string>
+    <string name="fgs_saved">Lossless.dll saved</string>
+    <string name="fgs_invalid">This file does not look like the Lossless.dll (a Windows DLL of up to 32 MB)</string>
+    <string name="fgs_hint">Then turn frame generation on in the game\'s pause menu (Picture tab). It stays off until you turn it on, and is unavailable when the DLL is incompatible.</string>
 </resources>

@@ -13,7 +13,7 @@ with — the game is not missing on Android.
 
 These have an official Android release too, and are ported here anyway: Unpacking.
 
-**119 / 220 ported**
+**121 / 222 ported**
 
 This file is generated: `python3 docs/gen_tables.py` reads the profiles and writes it. The facts
 in a row are the profile's own — the name and the version from `game.tsv`, the status, the note
@@ -104,6 +104,8 @@ the author of the commit that introduced them.
 - [x] Hollow Knight: Silksong · `010013C00E930000` · playable · update 1.0.30000 · 60 fps · ported by @shirai91
 - [ ] Hyrule Warriors: Age of Calamity · `01002B00111A2000` · 1.3.0 · 60 fps
 - [ ] Hyrule Warriors: Definitive Edition · `0100AE00096EA000` · 1.0.1
+- [x] Kingdom Come: Deliverance - Royal Edition · `010021601C496000` · wip · v131072 OnePlus Pad 2 OPD2403 (Snapdragon 8 Gen 3, Adreno 750, Android 16)
+- [x] Kingdom Come: Deliverance - Royal Edition · `0100650018FE0000` · experimental
 - [x] Kirby and the Forgotten Land · `01004D300C5AE000` · playable · update 1.1.0 · 30 fps (as on Switch) · tested on the AYN Thor (Adreno 740) with a Turnip Vulkan driver · ported by @DPR
 - [ ] Kirby Star Allies · `01007E3006DDA000` · 4.0.0a
 - [x] Kirby's Return to Dream Land Deluxe · `01006B601380E000` · playable · 60 fps · tested on the AYN Thor (Adreno 740) with a Turnip Vulkan driver · needs your console's firmware for its fonts (`--firmware`) · ported by @DPR

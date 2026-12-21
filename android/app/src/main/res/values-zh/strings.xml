@@ -1027,4 +1027,11 @@
     <string name="tutorial_upload_p3">门禁红线:不收密钥、不收游戏文件、不收越界路径;二进制 main 补丁不是源码修复,同样不收。</string>
     <string name="tutorial_link_site">游戏列表与下载:zfitness.github.io/nx2a-config-packages</string>
     <string name="tutorial_link_repo">贡献指南(README):github.com/zFitness/nx2a-config-packages</string>
+    <string name="fgs_title">插帧（Lossless.dll）</string>
+    <string name="fgs_ready">已保存：应用会在每个游戏启动时把 Lossless.dll 复制进去</string>
+    <string name="fgs_missing">还没有 Lossless.dll。请在此选择一个（来自 Lossless Scaling 3.2.2 或更新版本）。</string>
+    <string name="fgs_picker_title">选择 Lossless.dll</string>
+    <string name="fgs_saved">Lossless.dll 已保存</string>
+    <string name="fgs_invalid">这个文件看起来不是 Lossless.dll（最大 32 MB 的 Windows DLL）</string>
+    <string name="fgs_hint">然后在游戏的暂停菜单（画面页）里打开插帧。它默认关闭，DLL 不兼容时不可用。</string>
 </resources>

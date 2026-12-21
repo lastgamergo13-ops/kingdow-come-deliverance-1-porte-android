@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">KCD I nx2arm</string>
+    <string name="app_name" translatable="false">Gatito-Native</string>
     <string name="app_tab_library">Biblioteca</string>
     <string name="app_tab_builds">Builds</string>
     <string name="app_tab_settings">Ajustes</string>
@@ -1017,4 +1017,11 @@
     <string name="tutorial_upload_p3">As linhas vermelhas da verificação: sem chaves, sem arquivos de jogo, sem caminhos que saem do pacote; um patch binário do main não é uma correção de código-fonte e não é aceito.</string>
     <string name="tutorial_link_site">Lista de jogos e downloads: zfitness.github.io/nx2a-config-packages</string>
     <string name="tutorial_link_repo">O guia de contribuição (README): github.com/zFitness/nx2a-config-packages</string>
+    <string name="fgs_title">Geração de quadros (Lossless.dll)</string>
+    <string name="fgs_ready">Guardado: o app copia o Lossless.dll para cada jogo ao iniciar</string>
+    <string name="fgs_missing">Ainda não há Lossless.dll. Escolha um aqui (de um Lossless Scaling 3.2.2 ou mais novo).</string>
+    <string name="fgs_picker_title">Escolher o Lossless.dll</string>
+    <string name="fgs_saved">Lossless.dll guardado</string>
+    <string name="fgs_invalid">Este arquivo não parece ser o Lossless.dll (uma DLL do Windows de até 32 MB)</string>
+    <string name="fgs_hint">Depois, ligue a geração de quadros no menu de pausa do jogo (aba Imagem). Ela fica desligada até você ligar, e indisponível se a DLL for incompatível.</string>
 </resources>

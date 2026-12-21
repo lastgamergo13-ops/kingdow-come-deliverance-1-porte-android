@@ -63,6 +63,7 @@ import com.nx.android.feature.filepicker.PickerMode
 import com.nx.android.feature.filepicker.PickerRequest
 import com.nx.android.core.ui.components.QuietButton
 import com.nx.android.core.ui.components.StatusDot
+import com.nx.android.game.SharedLossless
 import com.nx.android.core.ui.components.SubtitleRow
 import com.nx.android.core.ui.components.SwitchRow
 import com.nx.android.core.ui.components.rememberPageScroll
@@ -222,6 +223,40 @@ private fun EnvironmentSection(ob: OnboardingState, build: EnvBuildState, action
         onClear = { actions.onClearFirmware() },
     )
     FirmwareHint()
+    FrameGenRow(onRequest)
+}
+
+/**
+ * Lossless.dll for the frame generation: the shared copy every game gets when it starts (the game's pause menu,
+ * Picture tab, can still import a different one for that game alone). Choosing it here means no game has to
+ * be opened first.
+ */
+@Composable
+private fun FrameGenRow(onRequest: (PickerRequest) -> Unit) {
+    val locale = LocalAppLocale.current
+    val context = LocalContext.current
+    val store = remember { SharedLossless.storeFile(context.getExternalFilesDir(null) ?: context.filesDir) }
+    var ready by remember { mutableStateOf(SharedLossless.looksValid(store)) }
+    var message by remember { mutableStateOf<String?>(null) }
+    InfoRow(
+        title = stringResource(R.string.fgs_title),
+        note = message ?: stringResource(if (ready) R.string.fgs_ready else R.string.fgs_missing),
+        leading = { StatusDot(if (ready) NxPalette.Ready else NxPalette.Danger, 8.dp) },
+        trailing = {
+            QuietButton(stringResource(if (ready) R.string.common_change else R.string.common_choose), onClick = {
+                onRequest(PickerRequest(PickerMode.FILE, setOf("dll"), null, locale.str(R.string.fgs_picker_title),
+                    onPicked = { f ->
+                        if (SharedLossless.store(store, f)) {
+                            ready = true
+                            message = locale.str(R.string.fgs_saved)
+                        } else {
+                            message = locale.str(R.string.fgs_invalid)
+                        }
+                    }))
+            })
+        },
+    )
+    Hint(stringResource(R.string.fgs_hint))
 }
 
 /** prod.keys 的路径行：状态点 + 路径 + 修改 */
