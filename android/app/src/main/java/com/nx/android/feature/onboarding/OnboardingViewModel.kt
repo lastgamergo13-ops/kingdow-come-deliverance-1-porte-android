@@ -4,6 +4,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nx.android.appstate.EnvBuildState
+import com.nx.android.appstate.EnvCheckState
 import com.nx.android.appstate.OnboardingState
 import com.nx.android.domain.ObFacts
 import com.nx.android.domain.ObStep
@@ -28,12 +29,16 @@ data class OnboardingUiState(
     val keysDetail: String = "",
     val keysSkipped: Boolean = false,
     val keysStartDir: File = File("/storage/switch"),
+    val profilesCount: Int = 0,
+    val profilesLabel: String = "",
+    val profilesImporting: Boolean = false,
 )
 
 @HiltViewModel
 class OnboardingViewModel @Inject constructor(
     val onboarding: OnboardingState,
     val build: EnvBuildState,
+    private val envCheck: EnvCheckState,
 ) : ViewModel() {
     val uiState: StateFlow<OnboardingUiState> = snapshotFlow {
         OnboardingUiState(
@@ -50,6 +55,9 @@ class OnboardingViewModel @Inject constructor(
             keysDetail = onboarding.keysDetail,
             keysSkipped = onboarding.keysSkipped,
             keysStartDir = onboarding.keysStartDir,
+            profilesCount = envCheck.profilesCount,
+            profilesLabel = envCheck.profilesLabel,
+            profilesImporting = envCheck.importingProfiles,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OnboardingUiState())
 
@@ -60,4 +68,6 @@ class OnboardingViewModel @Inject constructor(
     fun chooseKeys(path: String) = onboarding.chooseKeys(path)
     fun skipKeys() = onboarding.skipKeys()
     fun unskipKeys() = onboarding.unskipKeys()
+    fun checkKeys() = onboarding.checkKeys()
+    fun refreshProfiles() = envCheck.refreshProfiles()
 }

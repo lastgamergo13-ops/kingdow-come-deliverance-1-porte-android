@@ -19,6 +19,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,8 +52,14 @@ fun OnboardingScreen(viewModel: OnboardingViewModel, actions: AppActions, onRequ
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val locale = LocalAppLocale.current
 
-    // the back key walks the flow backwards, it does not leave the app
-    BackHandler(enabled = uiState.step > ObStep.WELCOME) { viewModel.back() }
+    // the profiles package that may already be here: the count is read from its receipt
+    LaunchedEffect(Unit) { viewModel.refreshProfiles() }
+
+    // One page: the keys may be chosen before the environment exists, and the check needs the environment, so it
+    // runs again when the environment is ready (or the file changes).
+    LaunchedEffect(uiState.envReady, uiState.keysPath) {
+        if (uiState.envReady && uiState.keysPath.isNotBlank() && !uiState.keysOk && !uiState.keysChecking) viewModel.checkKeys()
+    }
 
     OnboardingContent(
         uiState = uiState,
@@ -70,6 +77,11 @@ fun OnboardingScreen(viewModel: OnboardingViewModel, actions: AppActions, onRequ
                     onPicked = { f -> viewModel.chooseKeys(f.path) }))
             },
             onKeysSkippedChange = { if (it) viewModel.skipKeys() else viewModel.unskipKeys() },
+            onChooseProfilesFile = {
+                onRequest(PickerRequest(PickerMode.FILE, setOf("zip"), null,
+                    locale.str(R.string.profiles_pick),
+                    onPicked = { f -> actions.onImportProfiles(f) }))
+            },
             firmware = actions.firmware(),
             onChooseFirmwareFile = {
                 onRequest(PickerRequest(PickerMode.FILE, setOf("zip"), null,
@@ -93,44 +105,32 @@ internal data class OnboardingActions(
     // 固件（可选）：整机级的一份，导入 zip 解到 App 的私有目录
     val firmware: String = "",
     val onChooseFirmwareFile: () -> Unit = {},
+    // the games' profiles package (a zip the player imports)
+    val onChooseProfilesFile: () -> Unit = {},
 )
 
 /**
- * 引导页画的那一层：头（走到哪一步）、那一步、尾（上一步与这一步的主动作）。
+ * The setup on one page: the permission and the space, the environment, the keys, one below the other, and a
+ * single button at the end that opens the library once every item is ready.
  *
- * 无状态——只有 [uiState] 与动作；闸门（这一步能不能往下走）是纯函数算的。
+ * Stateless: only [uiState] and the actions; whether it is ready is a pure function of the facts.
  */
 @Composable
 internal fun OnboardingContent(uiState: OnboardingUiState, actions: OnboardingActions) {
-    val can = OnboardingLogic.canAct(uiState.step, uiState.facts)
+    val facts = uiState.facts
+    val ready = OnboardingLogic.canAdvance(ObStep.WELCOME, facts) &&
+        OnboardingLogic.canAdvance(ObStep.ENV, facts) &&
+        OnboardingLogic.canAdvance(ObStep.KEYS, facts)
 
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
            verticalArrangement = Arrangement.spacedBy(14.dp)) {
 
-        // the header: where the player is
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stepTitle(uiState.step), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text(stringResource(R.string.onb_step_of, uiState.step.ordinal + 1, ObStep.entries.size - 1),
-                     style = MaterialTheme.typography.bodySmall,
-                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (s in ObStep.entries) {
-                val i = s.ordinal
-                Box(
-                Modifier.width(if (i == uiState.step.ordinal) 22.dp else 8.dp).height(8.dp)
-                        .background(
-                            when {
-                                i < uiState.step.ordinal -> NxPalette.Ready
-                                i == uiState.step.ordinal -> NxPalette.Cream
-                                else -> NxPalette.Unbuilt.copy(alpha = 0.4f)
-                            },
-                            RoundedCornerShape(50)
-                        )
-                )
-            }
+        // the header
+        Column {
+            Text(stepTitle(ObStep.WELCOME), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.onb_one_page_hint),
+                 style = MaterialTheme.typography.bodySmall,
+                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         Box(Modifier.weight(1f)) {
@@ -138,27 +138,22 @@ internal fun OnboardingContent(uiState: OnboardingUiState, actions: OnboardingAc
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                when (uiState.step) {
-                    ObStep.WELCOME -> WelcomeStep(uiState.facts, actions.onAskStorage, actions.onAskBattery)
-                    ObStep.ENV -> EnvStep(uiState, actions.onUnpack)
-                    ObStep.KEYS -> KeysStep(uiState, actions.onChooseKeysFile, actions.onKeysSkippedChange,
-                        actions.firmware, actions.onChooseFirmwareFile)
-                    ObStep.DONE -> DoneStep()
-                }
+                WelcomeStep(facts, actions.onAskStorage, actions.onAskBattery)
+                EnvStep(uiState, actions.onUnpack)
+                ProfilesStep(uiState, actions.onChooseProfilesFile)
+                KeysStep(uiState, actions.onChooseKeysFile, actions.onKeysSkippedChange,
+                    actions.firmware, actions.onChooseFirmwareFile)
             }
         }
 
-        // the footer: back and the step's main action
+        // the footer: the one way into the library
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (uiState.step > ObStep.WELCOME) {
-                QuietButton(stringResource(R.string.common_back), actions.onBack)
-            }
             Spacer(Modifier.weight(1f))
             CapsuleButton(
-                text = primaryLabel(uiState.step, can),
-                onClick = { if (uiState.step == ObStep.DONE) actions.onOpenLibrary() else actions.onNext() },
-                enabled = can,
+                text = stringResource(if (ready) R.string.onb_enter_library else R.string.onb_finish_pending),
+                onClick = actions.onOpenLibrary,
+                enabled = ready,
             )
         }
     }
@@ -170,14 +165,6 @@ private fun stepTitle(s: ObStep): String = when (s) {
     ObStep.ENV -> stringResource(R.string.onb_prepare_env)
     ObStep.KEYS -> "prod.keys"
     ObStep.DONE -> stringResource(R.string.onb_all_ready)
-}
-
-@Composable
-private fun primaryLabel(s: ObStep, can: Boolean): String = when (s) {
-    ObStep.WELCOME -> stringResource(R.string.common_start)
-    ObStep.ENV -> if (can) stringResource(R.string.common_continue) else stringResource(R.string.onb_waiting_env)
-    ObStep.KEYS -> if (can) stringResource(R.string.common_continue) else stringResource(R.string.onb_waiting_check)
-    ObStep.DONE -> stringResource(R.string.onb_enter_library)
 }
 
 /** 预览：第一步（权限与空间） */

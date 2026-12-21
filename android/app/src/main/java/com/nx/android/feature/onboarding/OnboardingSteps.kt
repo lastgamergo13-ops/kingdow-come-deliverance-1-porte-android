@@ -170,6 +170,35 @@ private fun EnvStepErrorPreview() {
     }
 }
 
+/**
+ * The games' profiles package: without it the app knows no game to port. Not a gate (the setup can end without it, and
+ * the package can be imported later from the environment check), but it sits on the page so it is done once.
+ */
+@Composable
+internal fun ProfilesStep(uiState: OnboardingUiState, onChooseProfilesFile: () -> Unit) {
+    Section(stringResource(R.string.profiles_title)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (uiState.profilesImporting) {
+                CircularProgressIndicator(Modifier.width(18.dp).height(18.dp), strokeWidth = 2.dp, color = NxPalette.Cream)
+            } else {
+                StatusDot(if (uiState.profilesCount > 0) NxPalette.Ready else NxPalette.Building)
+            }
+            Text(
+                if (uiState.profilesCount > 0) stringResource(R.string.profiles_imported, uiState.profilesCount, uiState.profilesLabel)
+                else stringResource(R.string.profiles_not_imported),
+                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+            )
+            if (!uiState.profilesImporting && uiState.envReady) {
+                QuietButton(
+                    stringResource(if (uiState.profilesCount > 0) R.string.profiles_import_again else R.string.profiles_import),
+                    onClick = onChooseProfilesFile,
+                )
+            }
+        }
+        Hint(stringResource(if (uiState.envReady) R.string.onb_profiles_hint else R.string.onb_profiles_need_env))
+    }
+}
+
 @Composable
 internal fun KeysStep(
     uiState: OnboardingUiState,

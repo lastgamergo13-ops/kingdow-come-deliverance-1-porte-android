@@ -1034,4 +1034,8 @@
     <string name="fgs_saved">Lossless.dll saved</string>
     <string name="fgs_invalid">This file does not look like the Lossless.dll (a Windows DLL of up to 32 MB)</string>
     <string name="fgs_hint">Then turn frame generation on in the game\'s pause menu (Picture tab). It stays off until you turn it on, and is unavailable when the DLL is incompatible.</string>
+    <string name="onb_one_page_hint">Do everything on this page: the button at the end unlocks when every item is ready.</string>
+    <string name="onb_finish_pending">Finish the items above</string>
+    <string name="onb_profiles_hint">The profiles package (nx2a-game-profiles.zip) is made together with the APK. Choose that zip on the phone; without it the app knows no game to port.</string>
+    <string name="onb_profiles_need_env">Prepare the environment above to be able to import the profiles package.</string>
 </resources>

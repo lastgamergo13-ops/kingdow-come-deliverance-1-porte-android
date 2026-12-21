@@ -1024,4 +1024,8 @@
     <string name="fgs_saved">Lossless.dll guardado</string>
     <string name="fgs_invalid">Este arquivo não parece ser o Lossless.dll (uma DLL do Windows de até 32 MB)</string>
     <string name="fgs_hint">Depois, ligue a geração de quadros no menu de pausa do jogo (aba Imagem). Ela fica desligada até você ligar, e indisponível se a DLL for incompatível.</string>
+    <string name="onb_one_page_hint">Faça tudo nesta tela: o botão no fim libera quando todos os itens estiverem prontos.</string>
+    <string name="onb_finish_pending">Complete os itens acima</string>
+    <string name="onb_profiles_hint">O pacote de perfis (nx2a-game-profiles.zip) é gerado junto com o APK. Escolha esse zip no celular; sem ele o app não conhece nenhum jogo para portar.</string>
+    <string name="onb_profiles_need_env">Prepare o ambiente acima para poder importar o pacote de perfis.</string>
 </resources>
