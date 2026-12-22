@@ -45,7 +45,7 @@ jobs:
             packaging/android-apk/.cache/debs
             packaging/android-apk/.cache/nuget
             packaging/android-apk/.cache/pi-respack
-          key: nx2a-android-payload-v3
+          key: nx2a-android-payload-v4
       - name: Chave de assinatura
         run: |
           if [ -n "$NX2A_KEYSTORE_B64" ]; then

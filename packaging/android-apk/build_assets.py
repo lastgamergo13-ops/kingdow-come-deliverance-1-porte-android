@@ -337,6 +337,29 @@ DRIVER_URL = f'https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases/downlo
 DRIVER_SHA256 = 'fc60f2012aae6dfafcb6f122641f86e24224d347b37ec00962b81729a8cbeed7'
 
 
+# The other drivers the app carries (kept in packaging/android-apk/drivers/): file name -> sha256. They are installed
+# once, next to the built-in one, as ordinary drivers the player can pick or delete.
+EXTRA_DRIVERS = {
+    'Turnip_v27_0_0-R4-Oneui.zip': 'd76551863ced6e311bbaa906ba1213a09573b3f33b608f09f9de97fed1c6de51',
+    'Turnip_Gen8_V41.zip': '7de273e2f306beaa3134d64e922f15ddd0a4a841a062e81b1d8a4877b4ae6906',
+    'turnip_mrpurple_T31v2-toasted_adpkg.zip': 'f49f0b19e69220e7bd799094cc44c60cdea7451330c9c0ed43fb802095bfd610',
+}
+
+
+def extra_driver_archives(out: Path):
+    here = Path(__file__).resolve().parent / 'drivers'
+    out.mkdir(parents=True, exist_ok=True)
+    for name, want in EXTRA_DRIVERS.items():
+        src = here / name
+        if not src.is_file():
+            raise SystemExit(f'android-apk: the driver archive {src} is missing from the repository')
+        got = hashlib.sha256(src.read_bytes()).hexdigest()
+        if got != want:
+            raise SystemExit(f'android-apk: {name} is not the one we pinned ({got})')
+        shutil.copy2(src, out / name)
+        print(f'   {name} ({src.stat().st_size / 2**20:.1f} MB)')
+
+
 def driver_archive(cache: Path, out: Path):
     """The Vulkan driver the app ships (TurnipZ v0.5.0): the archive is kept in this repository, in
     packaging/android-apk/drivers/, so the build asks no outside server for it. The checksum is pinned: the
@@ -841,6 +864,7 @@ def main():
     # when it starts (the archive travels; the library does not). It is not part of the environment: the app puts
     # it in its own place and the player picks it there.
     driver_archive(cache, apk / 'drivers')
+    extra_driver_archives(apk / 'drivers')
 
     # The assistant's engine: it travels in the environment, so the player has the assistant without downloading
     # anything. The newest package the engine repository carries goes in; a package that does not hold up to its

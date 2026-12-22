@@ -121,6 +121,29 @@ object Drivers {
      * 每次 App 启动检查一次——只是一次文件检查，已经在了就什么都不做。
      */
     fun ensureShipped(context: Context): Boolean {
+        val ok = ensureShippedDriver(context)
+        installExtras(context)
+        return ok
+    }
+
+    /**
+     * The other drivers the APK carries (the zip files in its drivers assets folder besides the built-in one): each installed once, as an
+     * ordinary driver the player can pick or delete, so there is more to choose from without a download. A driver the
+     * player deleted stays deleted (a mark per archive).
+     */
+    private fun installExtras(context: Context) {
+        val names = try { context.assets.list("drivers") } catch (e: java.io.IOException) { null } ?: return
+        val root = root(context)
+        for (name in names) {
+            if (!name.endsWith(".zip") || "drivers/$name" == SHIPPED_ASSET) continue
+            val mark = File(root, ".extra-$name")
+            if (mark.exists()) continue
+            val done = runCatching { context.assets.open("drivers/$name").use { install(context, it).getOrThrow() } }.isSuccess
+            if (done) runCatching { mark.writeText("") }
+        }
+    }
+
+    private fun ensureShippedDriver(context: Context): Boolean {
         val root = root(context)
         // the folder of the driver this build ships: if it is there and marked, nothing to do
         if (File(File(root, idOf(SHIPPED_NAME)), SHIPPED_MARK).isFile) return true
