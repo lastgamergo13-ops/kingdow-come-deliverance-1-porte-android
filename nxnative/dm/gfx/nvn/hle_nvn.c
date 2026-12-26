@@ -1816,6 +1816,15 @@ static void power_line(uint64_t frame) {
     else { char yt[192], rs[400], tc[400]; dm_yield_top(yt, sizeof yt); mtl_res_stats(rs, sizeof rs); dm_thread_cpu(tc, sizeof tc, 1); }   // the first call only takes the baselines
     pt = t; pe = e; pcpu = cpu; pp = p; piw = iw; ppw = idw; pg = g; pf = frame; mtl_bw(&pld, &pst, &pfu); pudc = mtl_udc_saved_bytes();
 }
+/* The app's resident memory and what the system still has, next to every timing summary: a game the system kills for memory leaves no other trace in the log (the exit reason in device.txt says it was killed, this says how it got there). */
+static void log_memory_line(uint64_t frame) {
+    long rss = -1, peak = -1, avail = -1, swap_free = -1; char l[200];
+    FILE *f = fopen("/proc/self/status", "r");
+    if (f) { while (fgets(l, sizeof l, f)) { sscanf(l, "VmRSS: %ld", &rss); sscanf(l, "VmHWM: %ld", &peak); } fclose(f); }
+    f = fopen("/proc/meminfo", "r");
+    if (f) { while (fgets(l, sizeof l, f)) { sscanf(l, "MemAvailable: %ld", &avail); sscanf(l, "SwapFree: %ld", &swap_free); } fclose(f); }
+    LOG("[mem] frame %llu: app resident %ld MB (peak %ld MB), system available %ld MB, swap free %ld MB", (unsigned long long)frame, rss / 1024, peak / 1024, avail / 1024, swap_free / 1024);
+}
 static void tsummary(uint64_t frame) {
     char line[1024]; size_t o = 0;
     for (int k = 0; k < 6; k++) {
@@ -1824,6 +1833,7 @@ static void tsummary(uint64_t frame) {
         o += snprintf(line + o, sizeof line - o, " %s p50 %.2f / p95 %.2f / max %.2f ms (%u frames);", g_tname[k], v[n / 2], v[(n * 95) / 100 < n ? (n * 95) / 100 : n - 1], v[n - 1], n);
     }
     LOG("[nvn] timing up to frame %llu:%s", frame, line);
+    log_memory_line(frame);
     double tgt = 1000.0 / mtl_fps_target();   // milliseconds one frame should take: 16.7 at 60 fps, 33.3 when the game itself asks for 30 (the over-time / dropped-frame counts below use it)
     { unsigned n = g_tn[0] < TWIN ? g_tn[0] : TWIN, over = 0; double v[TWIN];   // frame interval gets its own line (M1 baseline): number of frames longer than one frame period in this window and p99
       if (n) { memcpy(v, g_tw[0], n * sizeof *v); qsort(v, n, sizeof *v, dcmp); for (unsigned i = 0; i < n; i++) over += v[i] > tgt;

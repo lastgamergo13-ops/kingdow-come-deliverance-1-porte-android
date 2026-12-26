@@ -962,6 +962,11 @@ for pi, (fa, fb) in enumerate(funcs):
                 if not tgt and (far := jump_bytes_far(insl, j)): jumps[ins.address] = far; continue
                 if not tgt: tgt = jump_offsets(insl, j, copy_first=True, far_base=True)   # the index copied before the check (check_before_copy) or the base set far back, only where every other form failed
                 if not tgt and tail_call_proven(insl, j): tailcalls.add(ins.address); continue
+                if not tgt:   # say what the code looks like here, so a form for it can be written from the log alone (a short excerpt, not the module)
+                    lo_ = max(0, j - 64)
+                    print(f'jump table {ins.address:x}: no known form fits; function {fa:x}-{fb:x}; the {j + 8 - lo_} instructions around it (address, encoding, text):', flush=True)
+                    for x_ in insl[lo_:j + 8]:
+                        print(f'  {x_.address:x}: {x_.bytes.hex()}  {x_.mnemonic} {x_.op_str}', flush=True)
                 assert tgt, f'jump table {ins.address:x}'
                 tabjumps[ins.address] = tgt; continue
             jumps[ins.address] = (base, width)
