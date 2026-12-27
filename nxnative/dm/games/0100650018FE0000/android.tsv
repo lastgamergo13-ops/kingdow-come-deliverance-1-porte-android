@@ -9,6 +9,7 @@ vulkan_driver	turnip
 pacing	fixed30
 setting	rumble=1
 setting	docked=1
+env	DM_VK_NAN_SANITIZE=1
 env	DM_VK_FRONT=2
 env	DM_GPU_TURBO=1
 env	DM_VK_CB_DRAWS=0

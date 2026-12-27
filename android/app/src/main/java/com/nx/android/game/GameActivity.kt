@@ -586,6 +586,7 @@ class GameActivity : ComponentActivity(), SurfaceHolder.Callback {
         // the default driver: a game whose driver was never picked runs on the app's built-in one (the row goes
         // into the pack's env.txt, which the host reads). A driver the player picked is left alone.
         applyDefaultDriver(File(pack))
+        applyProfileFixes(File(pack))
     }
 
     /** 游戏的视图树：SurfaceView + 助手层（准备完成才建——见类注释） */
@@ -698,6 +699,23 @@ class GameActivity : ComponentActivity(), SurfaceHolder.Callback {
     /** The default driver: the app's built-in one (the driver it ships), written into the pack when the player
      * never picked a driver for this game. The row is written once — a driver the player picked (the device's own
      * one included) stays what it is. */
+    /**
+     * Kingdom Come's profile asks for the NaN/Inf sanitizer (DM_VK_NAN_SANITIZE). A game ported before the profile had that
+     * row does not carry it (a runtime rebuild leaves env.txt alone), so the row is added here, once.
+     */
+    private fun applyProfileFixes(pack: File) {
+        val tid = packTitleId?.uppercase() ?: return
+        if (tid != "0100650018FE0000" && tid != "010021601C496000") return
+        val env = File(pack, "env.txt")
+        try {
+            val text = if (env.isFile) env.readText() else ""
+            if (text.lineSequence().any { it.trim().startsWith("DM_VK_NAN_SANITIZE=") }) return
+            env.writeText(text + (if (text.isEmpty() || text.endsWith("\n")) "" else "\n") + "DM_VK_NAN_SANITIZE=1\n")
+        } catch (e: java.io.IOException) {
+            // the game starts without it: nothing to stop for
+        }
+    }
+
     private fun applyDefaultDriver(pack: File) {
         val builtIn = Drivers.list(this).firstOrNull { it.shipped } ?: return
         val path = builtIn.library.absolutePath

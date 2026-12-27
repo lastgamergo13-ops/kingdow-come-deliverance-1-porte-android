@@ -304,6 +304,7 @@ DM_VK_FDZ	bool	1	profile	live	gfx_vk_exec.c	no fragment-depth variants: draws th
 DM_VK_FEEDBACK_COPY	bool		profile	start	gfx_vk_exec.c	a draw that samples an attachment of its own pass (a feedback loop Vulkan leaves undefined) samples a copy made before it (1) or the attachment in place (0); unset: the feedback_copy quirk row decides (on for PowerVR)
 DM_VK_FLIPY	bool		debug	live	gfx_vk_exec.c	the old clip-space y convention (pictures flip)
 DM_VK_FMT_4444	bool	0	profile	start	gfx_vk_tex.c	1 = NVN RGBA4 textures (format 0x39) get VK_FORMAT_A4B4G4R4_UNORM_PACK16 where the device samples it, not the 16-bit table value (64033, not a format); Star Ocean First Departure R's UI text
+DM_VK_NAN_SANITIZE	int		profile	start	gfx_vk_shader.c	1: fragment shaders (and compute) get a SPIR-V pass that turns NaN and Inf into 0 where a color is stored (a game whose lighting math produces them draws black pixels on Adreno)
 DM_VK_FRONT	int		profile	start	gfx_vk_exec.c	forces the Vulkan front face for every draw: 0 = clockwise, 1 = counter-clockwise, 2 = the rule's answer inverted (a game that uses both windings)
 DM_VK_GS_SPLIT	bool	0	profile	live	gfx_vk_exec.c	1 = split geometry-shader draws (gfx_vk_gs_split.c)
 DM_VK_GS_SPLIT_BATCH	bool	1	debug	live	gfx_vk_exec.c	0 = run each split geometry-shader draw in its own pass instead of batching effects into one attachment-less pass (A/B)
