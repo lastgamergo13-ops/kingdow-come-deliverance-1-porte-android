@@ -700,19 +700,23 @@ class GameActivity : ComponentActivity(), SurfaceHolder.Callback {
      * never picked a driver for this game. The row is written once — a driver the player picked (the device's own
      * one included) stays what it is. */
     /**
-     * Kingdom Come's profile asks for the NaN/Inf sanitizer (DM_VK_NAN_SANITIZE). A game ported before the profile had that
-     * row does not carry it (a runtime rebuild leaves env.txt alone), so the row is added here, once.
+     * Rows Kingdom Come's env.txt needs that a game ported earlier does not carry (a runtime rebuild leaves env.txt alone):
+     * the NaN/Inf sanitizer the profile asks for, and the memory log (a `[mem]` line with the process's and the system's
+     * memory every few seconds, to see what the game's memory is made of: the system kills it for memory).
      */
     private fun applyProfileFixes(pack: File) {
         val tid = packTitleId?.uppercase() ?: return
         if (tid != "0100650018FE0000" && tid != "010021601C496000") return
         val env = File(pack, "env.txt")
         try {
-            val text = if (env.isFile) env.readText() else ""
-            if (text.lineSequence().any { it.trim().startsWith("DM_VK_NAN_SANITIZE=") }) return
-            env.writeText(text + (if (text.isEmpty() || text.endsWith("\n")) "" else "\n") + "DM_VK_NAN_SANITIZE=1\n")
+            var text = if (env.isFile) env.readText() else ""
+            for ((key, value) in listOf("DM_VK_NAN_SANITIZE" to "1", "DM_VK_MEMLOG" to "5")) {
+                if (text.lineSequence().any { it.trim().startsWith("$key=") }) continue
+                text += (if (text.isEmpty() || text.endsWith("\n")) "" else "\n") + "$key=$value\n"
+            }
+            env.writeText(text)
         } catch (e: java.io.IOException) {
-            // the game starts without it: nothing to stop for
+            // the game starts without them: nothing to stop for
         }
     }
 
