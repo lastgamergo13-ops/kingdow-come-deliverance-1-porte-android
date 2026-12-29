@@ -2091,6 +2091,25 @@ static void shot(vkimg_t *im, const int crop[4], uint64_t n) {
     free(row); fclose(f);
     VKLOG("frame %llu written to %s (%ux%u)", (unsigned long long)n, path, w, h);
 }
+// Diagnostico da tela preta: mede a imagem que o jogo entrega, antes de ir para a tela
+static void diag_imagem(vkimg_t *im, uint64_t n) {
+    void mtl_sub_begin(void); uint64_t mtl_sub_commit(void); int mtl_wait(uint64_t, uint64_t);
+    if (im->fmt != VK_FORMAT_R8G8B8A8_UNORM && im->fmt != VK_FORMAT_R8G8B8A8_SRGB && im->fmt != VK_FORMAT_B8G8R8A8_UNORM && im->fmt != VK_FORMAT_B8G8R8A8_SRGB) {
+        VKLOG("[diag] quadro %llu: formato %d sem medicao", (unsigned long long)n, (int)im->fmt); return; }
+    VkBuffer sb; VkDeviceSize so;
+    mtl_sub_begin();
+    uint8_t *p = vk_scratch((VkDeviceSize)im->w * im->h * 4, 16, &sb, &so);
+    VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
+    VkBufferImageCopy c = {so, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {im->w, im->h, 1}};
+    vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, sb, 1, &c);
+    mtl_wait(mtl_sub_commit(), ~0ull);
+    uint64_t soma = 0, acesos = 0, total = (uint64_t)im->w * im->h; unsigned maximo = 0;
+    for (uint64_t i = 0; i < total; i++) { const uint8_t *q = p + i * 4; unsigned v = q[0] > q[1] ? q[0] : q[1]; if (q[2] > v) v = q[2];
+        soma += v; if (v > 8) acesos++; if (v > maximo) maximo = v; }
+    VKLOG("[diag] quadro %llu: imagem do jogo %ux%u formato %d, brilho medio %.2f, maximo %u, pixels acesos %.1f%%; tela %ux%u formato %d, rotacao %#x",
+          (unsigned long long)n, im->w, im->h, (int)im->fmt, total ? (double)soma / total : 0.0, maximo, total ? 100.0 * acesos / total : 0.0,
+          g_sext.width, g_sext.height, (int)g_sfmt, (unsigned)g_pre);
+}
 static pthread_mutex_t g_present_mu = PTHREAD_MUTEX_INITIALIZER;   // the swapchain against the window going away (vk_window_lost, on the main thread)
 void vk_window_lost(void) { pthread_mutex_lock(&g_present_mu); swap_destroy(); g_win = NULL; dm_perf_framegen_rate(0); pthread_mutex_unlock(&g_present_mu); }
 
@@ -2374,6 +2393,7 @@ uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
     if (im->layout != VK_IMAGE_LAYOUT_GENERAL) { undrawn++; return present_enqueue(NULL, NULL, n, period, ready_ns); }   // never drawn into: nothing to show yet
     shown++; atomic_fetch_add(&g_fps_frames, 1); fg_note();
     if (shot_wanted(n)) shot(im, NULL, n);
+    if (n == 60 || n % 300 == 0) diag_imagem(im, n);
     { void vk_pass_dump_poll(uint64_t done); uint64_t vk_fence_done(void); vk_pass_dump_poll(vk_fence_done()); void vk_pass_frame(void); vk_pass_frame(); void vk_tex_sweep(void); vk_tex_sweep(); }
     if (n % 1800 == 0) {   // every ~30 s: the pipeline cache to disk on a thread of its own (an Android app can be killed without any exit path)
         void vk_pipeline_cache_save(void); pthread_t th; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
