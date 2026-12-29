@@ -712,6 +712,8 @@ class GameActivity : ComponentActivity(), SurfaceHolder.Callback {
             var text = if (env.isFile) env.readText() else ""
             for ((key, value) in listOf(
             "DM_VK_NAN_SANITIZE" to "1", "DM_VK_MEMLOG" to "5",
+            // TESTE da tela preta: desliga o descarte de faces (culling); se o mundo aparecer, a causa é essa
+            "DM_VK_NOCULL" to "1",
             // a frame's passes saved as small cut-outs (pass_NN.ppm in the game's folder) once, ~1500 presents in
             // (the world is drawing by then): to see in which pass the picture turns black
             "DM_VK_PASSDUMP" to "1500", "DM_VK_PASSDUMP_CROP" to "840,300,480,270",
