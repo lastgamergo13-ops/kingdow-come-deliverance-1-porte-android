@@ -701,8 +701,8 @@ class GameActivity : ComponentActivity(), SurfaceHolder.Callback {
      * one included) stays what it is. */
     /**
      * Rows Kingdom Come's env.txt needs that a game ported earlier does not carry (a runtime rebuild leaves env.txt alone):
-     * the NaN/Inf sanitizer the profile asks for, and the memory log (a `[mem]` line with the process's and the system's
-     * memory every few seconds, to see what the game's memory is made of: the system kills it for memory).
+     * the NaN/Inf sanitizer the profile asks for, the memory log (a `[mem]` line with the process's and the system's
+     * memory every few seconds) and a one-time dump of a frame's passes (to see where the picture turns black).
      */
     private fun applyProfileFixes(pack: File) {
         val tid = packTitleId?.uppercase() ?: return
@@ -710,7 +710,12 @@ class GameActivity : ComponentActivity(), SurfaceHolder.Callback {
         val env = File(pack, "env.txt")
         try {
             var text = if (env.isFile) env.readText() else ""
-            for ((key, value) in listOf("DM_VK_NAN_SANITIZE" to "1", "DM_VK_MEMLOG" to "5")) {
+            for ((key, value) in listOf(
+            "DM_VK_NAN_SANITIZE" to "1", "DM_VK_MEMLOG" to "5",
+            // a frame's passes saved as small cut-outs (pass_NN.ppm in the game's folder) once, ~1500 presents in
+            // (the world is drawing by then): to see in which pass the picture turns black
+            "DM_VK_PASSDUMP" to "1500", "DM_VK_PASSDUMP_CROP" to "840,300,480,270",
+        )) {
                 if (text.lineSequence().any { it.trim().startsWith("$key=") }) continue
                 text += (if (text.isEmpty() || text.endsWith("\n")) "" else "\n") + "$key=$value\n"
             }
