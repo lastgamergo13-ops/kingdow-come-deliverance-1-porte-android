@@ -55,7 +55,7 @@ static void copy_b2t(const p_copy_b2t *c, int to_texture) {
     // The lookup extent: a sparse source must map contiguously, so it is checked (and translated) over its whole span; a regular pool keeps main's
     // 1-byte lookup, so a copy whose span runs past the pool is logged by the block below and still made, as main decides
     uint64_t lookup = nvn_sparse_address_pool(c->src, 1) ? span : 1;
-    if (!vk_buf_at(c->src, lookup, &b, &o)) { VKRED_ONCE(70, "buffer of a buffer ↔ texture copy outside the memory pools"); return; }
+    if (!vk_buf_at(c->src, lookup, &b, &o)) { static unsigned dg; if (dg++ < 8 || dg % 500 == 0) VKLOG("[diag] copia ignorada %u, endereco %#llx", dg, (unsigned long long)c->src); return; }
     {   // a transfer past the image's level or past the buffer is not covered by any robustness feature: Adreno loses the device (checked before the copy and logged; the copy is still made)
         uint32_t lv = r.imageSubresource.mipLevel, lw = im->w >> lv ? im->w >> lv : 1, lh = im->h >> lv ? im->h >> lv : 1, ld = im->d > 1 ? (im->d >> lv ? im->d >> lv : 1) : 1;
         lw = (lw + bw - 1) / bw * bw; lh = (lh + bh - 1) / bh * bh;
