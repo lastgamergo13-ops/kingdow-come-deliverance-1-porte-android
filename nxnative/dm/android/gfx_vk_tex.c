@@ -182,7 +182,12 @@ static unsigned texture_family_bit(NVNformat format) {
     case NVN_FORMAT_RGBA8_SRGB: case NVN_FORMAT_BGRA8_SRGB: return 2;
     case NVN_FORMAT_RGBX8: case NVN_FORMAT_BGRX8: return 4;
     case NVN_FORMAT_RGBX8_SRGB: case NVN_FORMAT_BGRX8_SRGB: return 8;
-    default: return 0;
+    case 0x41: case 0x42: case 0x43: case 0x44: case 0x4d: return 1;   // BC
+    case 0x45: case 0x46: case 0x47: case 0x48: case 0x4e: return 2;   // BC sRGB
+    default:
+        if (format >= 0x79 && format <= 0x86) return 1;   // ASTC
+        if (format >= 0x87 && format <= 0x94) return 2;   // ASTC sRGB
+        return 0;
     }
 }
 // g_img_mu held. On a miss, k selects the sole owning key of the new image.
