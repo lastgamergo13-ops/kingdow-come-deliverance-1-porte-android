@@ -463,7 +463,13 @@ static int frame_held(void) { return dm_nvn_frame_held() || (adaptive_enabled() 
 // The window's frame rate: the game's rate, so the display can pick a mode it divides (60 / 120 Hz rather than 144 Hz for a 60 fps game).
 void dm_perf_window(ANativeWindow *w, double fps) {
     if (!w || fps <= 0) return;
-    int r = ANativeWindow_setFrameRate(w, (float)fps, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+    static int (*set_frame_rate)(ANativeWindow *, float, int);   // Android 11 (API 30): dlsym'd, absent on the minSdk 26..29 devices the loader would otherwise refuse
+    if (!set_frame_rate) {
+        void *lib = dlopen("libandroid.so", RTLD_NOW);
+        set_frame_rate = lib ? dlsym(lib, "ANativeWindow_setFrameRate") : NULL;
+    }
+    if (!set_frame_rate) return;
+    int r = set_frame_rate(w, (float)fps, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
     LOG("[perf] window frame rate %.0f fps%s", fps, r ? " refused" : "");
 }
 
