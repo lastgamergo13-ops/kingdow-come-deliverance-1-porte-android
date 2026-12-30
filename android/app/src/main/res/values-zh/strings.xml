@@ -910,4 +910,5 @@
     <string name="tune_mod_unsafe">zip 中有无效路径（%1$s）</string>
     <string name="tune_mod_too_big">模组太大（上限为 3 GB）</string>
     <string name="tune_mod_open">无法打开该文件</string>
+    <string name="set_section_experimental">实验功能</string>
 </resources>

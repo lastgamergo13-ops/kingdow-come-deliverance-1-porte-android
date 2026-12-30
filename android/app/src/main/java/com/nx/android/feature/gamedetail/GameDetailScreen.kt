@@ -653,7 +653,7 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
     }
 
     if (tuningOpen && ported != null) {
-        GameTuningDialog(ported.pack, ported.romfsAt, onDismiss = { tuningOpen = false })
+        GameTuningDialog(ported.pack, ported.romfsAt, ported.titleId, onDismiss = { tuningOpen = false })
     }
 
     // 删除存档的确认框：写明后果（不可恢复），并指向导出入口

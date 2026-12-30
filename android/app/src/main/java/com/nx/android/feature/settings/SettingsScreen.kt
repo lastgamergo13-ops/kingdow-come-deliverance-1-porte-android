@@ -102,6 +102,7 @@ enum class SettingsSection(@StringRes val title: Int) {
     DRIVERS(R.string.driver_section),
     DISPLAY(R.string.set_section_display),
     AGENT(R.string.set_section_agent),
+    EXPERIMENTAL(R.string.set_section_experimental),
     ABOUT(R.string.set_section_about),
 }
 
@@ -157,6 +158,7 @@ fun SettingsScreen(ob: OnboardingState, build: EnvBuildState, drivers: List<Driv
                         SettingsSection.DRIVERS -> DriversSection(drivers, driverRepository, actions, onRequest, onDrivers)
                         SettingsSection.DISPLAY -> DisplaySection(actions, onRequest)
                         SettingsSection.AGENT -> AgentSettingsSection(agentViewModel)
+                        SettingsSection.EXPERIMENTAL -> ExperimentalSection()
                         SettingsSection.ABOUT -> AboutSection(ob, update, actions)
                     }
                 }

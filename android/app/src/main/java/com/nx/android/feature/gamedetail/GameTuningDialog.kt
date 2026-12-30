@@ -65,7 +65,9 @@ private fun presetErrorText(locale: AppLocale, e: Throwable): String =
  * translation is a mod). Everything takes effect the next time the game starts.
  */
 @Composable
-internal fun GameTuningDialog(pack: File, romfsAt: String, onDismiss: () -> Unit) {
+internal fun GameTuningDialog(pack: File, romfsAt: String, titleId: String?, onDismiss: () -> Unit) {
+    // os presets são do motor do Kingdom Come: só aparecem nele
+    val isKcd = titleId?.uppercase() in setOf("010021601C496000", "0100650018FE0000")
     val locale = LocalAppLocale.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -99,43 +101,46 @@ internal fun GameTuningDialog(pack: File, romfsAt: String, onDismiss: () -> Unit
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(locale.str(R.string.tune_perf_title), style = MaterialTheme.typography.titleSmall)
-                Text(
-                    locale.str(R.string.tune_perf_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                for (row in PRESET_ROWS) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !busy) {
-                                scope.launch {
-                                    val r = withContext(Dispatchers.IO) { GameTuning.applyPreset(pack, romfsAt, row.preset) }
-                                    tick++
-                                    message = r.fold(
-                                        onSuccess = { locale.str(R.string.tune_preset_applied) },
-                                        onFailure = { locale.str(R.string.tune_preset_failed, presetErrorText(locale, it)) },
-                                    )
+                if (isKcd) {
+                    Text(locale.str(R.string.tune_perf_title), style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        locale.str(R.string.tune_perf_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    for (row in PRESET_ROWS) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !busy) {
+                                    scope.launch {
+                                        val r = withContext(Dispatchers.IO) { GameTuning.applyPreset(pack, romfsAt, row.preset) }
+                                        tick++
+                                        message = r.fold(
+                                            onSuccess = { locale.str(R.string.tune_preset_applied) },
+                                            onFailure = { locale.str(R.string.tune_preset_failed, presetErrorText(locale, it)) },
+                                        )
+                                    }
                                 }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = preset == row.preset, onClick = null)
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(locale.str(row.label), style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    locale.str(row.note),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = preset == row.preset, onClick = null)
-                        Spacer(Modifier.width(8.dp))
-                        Column {
-                            Text(locale.str(row.label), style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                locale.str(row.note),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
+
+                    Spacer(Modifier.padding(top = 8.dp))
                 }
 
-                Spacer(Modifier.padding(top = 8.dp))
                 Text(locale.str(R.string.tune_mods_title), style = MaterialTheme.typography.titleSmall)
                 Text(
                     locale.str(R.string.tune_mods_hint),
