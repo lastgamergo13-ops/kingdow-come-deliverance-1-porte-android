@@ -15,6 +15,9 @@ internal object Experimental {
     val OPTIONS = listOf(
         Option("DM_RENDER_SCALE", "Escala de renderização", "Menor: mais leve e menos nítido",
             listOf("" to "Padrão", "0.85" to "85%", "0.75" to "75%", "0.5" to "50%")),
+        Option("DM_VK_SR", "Super resolução", "Amplia a imagem com mais nitidez (SGSR)", listOf("" to "Desligada", "1" to "Ligada")),
+        Option("DM_VK_SR_SHARP", "Nitidez da super resolução", "Só com a super resolução ligada",
+            listOf("" to "50%", "0" to "0%", "25" to "25%", "75" to "75%", "100" to "100%")),
         Option("DM_VK_ASYNC_PIPE", "Shaders assíncronos", "Menos engasgos; pode falhar a imagem por instantes", ON_OFF),
         Option("DM_VK_MT_REPLAY", "Renderizar em outra thread", "Teste de desempenho", ON_OFF),
         Option("DM_VK_NOCULL", "Descarte de faces", "Diagnóstico gráfico", listOf("" to "Padrão", "1" to "Desligado")),
