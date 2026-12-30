@@ -721,7 +721,7 @@ class GameActivity : ComponentActivity(), SurfaceHolder.Callback {
                 if (text.lineSequence().any { it.trim().startsWith("$key=") }) continue
                 text += (if (text.isEmpty() || text.endsWith("\n")) "" else "\n") + "$key=$value\n"
             }
-            env.writeText((text.lines().filterNot { it.isBlank() || it.startsWith("DM_VK_PRETRANSFORM=") || it.startsWith("TU_DEBUG=") || it.startsWith("DM_VK_NOCULL=") || it.startsWith("DM_VK_NAN_SANITIZE=") || it.startsWith("DM_VK_SUBGROUP_PIN=") } + listOf("DM_VK_PRETRANSFORM=0", "DM_VK_NAN_SANITIZE=1", "DM_VK_SUBGROUP_PIN=64", "TU_DEBUG=sysmem,nolrz", "")).joinToString(System.lineSeparator()))
+            env.writeText((text.lines().filterNot { l -> l.isBlank() || listOf("TU_DEBUG", "DM_VK_NOCULL", "DM_VK_NAN_SANITIZE", "DM_VK_SUBGROUP_PIN", "DM_VK_PRETRANSFORM", "DM_VK_NO_ZEROCOPY", "DM_VK_MT_REPLAY", "DM_VK_PASSDUMP").any { l.startsWith(it) } } + listOf("DM_VK_NAN_SANITIZE=1", "DM_VK_SUBGROUP_PIN=64", "DM_VK_NO_ZEROCOPY=1", "DM_VK_MT_REPLAY=0", "")).joinToString(System.lineSeparator()))
         } catch (e: java.io.IOException) {
             // the game starts without them: nothing to stop for
         }
