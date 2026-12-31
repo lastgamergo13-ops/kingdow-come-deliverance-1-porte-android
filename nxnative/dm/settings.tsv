@@ -354,6 +354,7 @@ DM_VK_SUBGROUP_ONE_LANE	bool		debug	start	gfx_vk_shader.c	no shader module is re
 DM_VK_SUBGROUP_PIN	int		profile	start	gfx_vk_core.c	game pipelines' fragment and compute stages run at that subgroup size (`VkPipelineShaderStageRequiredSubgroupSizeCreateInfo`), where the device's `requiredSubgroupSizeStages` allows it; a compute workgroup larger than `maxComputeWorkgroupSubgroups` such subgroups keeps the driver's size. Off by defa
 DM_VK_SR	int		debug	start	gfx_vk_present.c	super resolution (SGSR 1.0) on the presented picture
 DM_VK_SR_SHARP	int	50	debug	start	gfx_vk_present.c	super resolution sharpness, 0 to 100
+DM_MENU_AUTOHIDE	int		debug	start	PadView.kt	hide the on-screen menu button after 4 s without touch (read by the app)
 DM_VK_SUBMIT_SPLIT	bool		debug	live	gfx_vk_core.c	don't submit the pieces early
 DM_VK_SYNC_PRESENT	str		debug	start	gfx_vk_present.c	present on the game thread instead of the present thread
 DM_VK_TEXBIND	str		debug	start	gfx_vk_exec.c	once per matching pipeline, a log line for every texture the draw has bound (stage, slot, ID, size, NVN format, levels, pool and offset). `all`: every draw that samples something, one group per pixel shader

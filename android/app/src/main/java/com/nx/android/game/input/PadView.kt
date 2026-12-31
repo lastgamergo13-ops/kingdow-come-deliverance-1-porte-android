@@ -122,6 +122,11 @@ class PadView(context: Context, private val prefs: PrefsStore, private val pack:
     /** 手柄的设置：自己一份文件（只有游戏页这个进程写，见 PadPrefs） */
     private val padPrefs = PadPrefs(context)
 
+    /** Botão de menu que se esconde após 4 s sem toque (opção da aba Experimental); continua respondendo no mesmo lugar */
+    private var menuAutoHide = false
+    private var lastTouchMs = SystemClock.uptimeMillis()
+    private fun menuHidden(): Boolean = menuAutoHide && !editing && SystemClock.uptimeMillis() - lastTouchMs > 4000L
+
     /** 「按键风格」也是每个游戏一份（键 pad.style.<title id>） */
     private val styleKey = PadStyle.key(titleId)
 
@@ -410,6 +415,9 @@ class PadView(context: Context, private val prefs: PrefsStore, private val pack:
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        menuAutoHide = com.nx.android.data.PrefsStore(context).str("exp_DM_MENU_AUTOHIDE") == "1"
+        lastTouchMs = SystemClock.uptimeMillis()
+        if (menuAutoHide) postInvalidateDelayed(4100L)
         // controle físico: entrega sem esperar o próximo quadro (menos atraso, como no nx2arm 0.5.0)
         if (android.os.Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(android.view.InputDevice.SOURCE_CLASS_JOYSTICK)
         fetchLayout()
@@ -562,6 +570,11 @@ class PadView(context: Context, private val prefs: PrefsStore, private val pack:
      * 返回 true：这个事件 App 吃掉了（游戏的触点已经由路由分好）。
      */
     fun onTouch(e: MotionEvent): Boolean {
+        if (menuAutoHide) {
+            lastTouchMs = SystemClock.uptimeMillis()
+            invalidate()
+            postInvalidateDelayed(4100L)
+        }
         val n = minOf(e.pointerCount, 16)
         for (i in 0 until n) { tIds[i] = e.getPointerId(i); tXs[i] = e.getX(i); tYs[i] = e.getY(i) }
         // 手柄画着才回答触摸：藏起来的时候它那片地方什么都不回答，每根手指都是游戏的触摸
@@ -943,6 +956,7 @@ class PadView(context: Context, private val prefs: PrefsStore, private val pack:
                     continue
                 }
                 if (c.isMenu) {
+                    if (menuHidden()) continue
                     val held = pressed.contains(i)
                     val glow = if (editing) 0f else updateButtonGlow(i, held, nowMs)
                     if (glow > 0f) animNeeded = true
@@ -1008,6 +1022,7 @@ class PadView(context: Context, private val prefs: PrefsStore, private val pack:
                 continue
             }
             if (c.isMenu) {
+                if (menuHidden()) continue
                 val held = pressed.contains(i)
                 val glow = if (editing) 0f else updateButtonGlow(i, held, nowMs)
                 if (glow > 0f) animNeeded = true
