@@ -1247,6 +1247,8 @@ class GameActivity : ComponentActivity(), SurfaceHolder.Callback {
 
     // ---- input: the touches are the app's now (it works out what they hit); the keys go to the host ----
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        // toque na tela: entrega sem esperar o próximo quadro (menos atraso)
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) window.decorView.requestUnbufferedDispatch(e)
         if (!gameUiReady) return true   // Loading 期：还没有手柄，触摸就地吃掉
         if (editorOpen) return true   // 编辑器开着：触摸归编辑器
         padView.onTouch(e)

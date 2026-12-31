@@ -283,7 +283,8 @@ class PadView(context: Context, private val prefs: PrefsStore, private val pack:
                 Native.padInput(out.buttons, out.lx, out.ly, out.rx, out.ry, out.ids, out.xs, out.ys)
             }
             if (changed || router.isStickActive(true)) invalidate()
-            if (router.isStickActive(true) || router.hasPendingRightCamera()) {
+            // continua até o zero ser enviado: sem isso o último valor ficava preso e a câmera andava sozinha
+            if (router.isStickActive(true) || router.hasPendingRightCamera() || rx != 0 || ry != 0) {
                 Choreographer.getInstance().postFrameCallback(this)
             } else {
                 cameraLoopRunning = false
@@ -409,6 +410,8 @@ class PadView(context: Context, private val prefs: PrefsStore, private val pack:
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        // controle físico: entrega sem esperar o próximo quadro (menos atraso, como no nx2arm 0.5.0)
+        if (android.os.Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(android.view.InputDevice.SOURCE_CLASS_JOYSTICK)
         fetchLayout()
         loadTheme()
     }
