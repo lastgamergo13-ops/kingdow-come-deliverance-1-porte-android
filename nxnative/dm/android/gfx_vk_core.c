@@ -2048,12 +2048,56 @@ static int slurp_small(const char *path, char *buf, size_t n) {
     FILE *f = fopen(path, "r"); if (!f) return 0;
     size_t k = fread(buf, 1, n - 1, f); fclose(f); buf[k] = 0; return 1;
 }
+// Tempo de jogo desde que o motor começou a registrar, como mm:ss
+static void play_time(char *out, size_t n, const struct timespec *t0) {
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    long s = (long)(t.tv_sec - t0->tv_sec);
+    snprintf(out, n, "%02ld:%02ld", s / 60, s % 60);
+}
+// De quem é a memória: soma RAM + swap de cada mapeamento de /proc/self/smaps por nome e lista os maiores
+static void mem_owners(const char *when) {
+    static struct { char name[72]; long ram, swap; } m[192];
+    FILE *f = fopen("/proc/self/smaps", "r"); if (!f) return;
+    int used = 0, cur = -1; char line[512];
+    while (fgets(line, sizeof line, f)) {
+        unsigned long long a, b; char perms[8];
+        if (sscanf(line, "%llx-%llx %7s", &a, &b, perms) == 3) {
+            char name[72] = "(anonima: jogo e motor)"; unsigned long long off, ino; char dev[16]; int pos = 0;
+            if (sscanf(line, "%*s %*s %llx %15s %llu %n", &off, dev, &ino, &pos) >= 3 && pos > 0 && line[pos] && line[pos] != '\n') {
+                const char *p = line + pos, *sl = p[0] == '/' && strncmp(p, "/dev/", 5) && strncmp(p, "/memfd", 6) && strncmp(p, "/dmabuf", 7) ? strrchr(p, '/') : NULL;
+                snprintf(name, sizeof name, "%.*s", (int)strcspn(sl ? sl + 1 : p, "\n"), sl ? sl + 1 : p);
+            }
+            for (cur = 0; cur < used && strcmp(m[cur].name, name); cur++) {}
+            if (cur == used) {
+                if (used == 192) cur = 191;
+                else { snprintf(m[cur].name, sizeof m[cur].name, "%s", used == 191 ? "(outros)" : name); m[cur].ram = m[cur].swap = 0; used++; }
+            }
+        } else if (cur >= 0) {
+            long kb;
+            if (sscanf(line, "Rss: %ld", &kb) == 1) m[cur].ram += kb;
+            else if (sscanf(line, "Swap: %ld", &kb) == 1) m[cur].swap += kb;
+        }
+    }
+    fclose(f);
+    for (int k = 0; k < 10; k++) {
+        int best = -1;
+        for (int i = 0; i < used; i++) if (m[i].ram + m[i].swap > 8192 && (best < 0 || m[i].ram + m[i].swap > m[best].ram + m[best].swap)) best = i;
+        if (best < 0) break;
+        VKLOG("[mem] %s dono %d: %s | RAM %ld MB, swap %ld MB", when, k + 1, m[best].name, m[best].ram >> 10, m[best].swap >> 10);
+        m[best].ram = m[best].swap = 0;
+    }
+}
 static void *memlog_main(void *arg) {
     unsigned s = (unsigned)(uintptr_t)arg; char st[4096], mi[4096], ps[256];
+    struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0); unsigned n = 0, every = s < 30 ? 30 / s : 1; char when[16];
     for (;;) {
         sleep(s);
         if (!slurp_small("/proc/self/status", st, sizeof st) || !slurp_small("/proc/meminfo", mi, sizeof mi)) continue;
         const char *some = slurp_small("/proc/pressure/memory", ps, sizeof ps) ? strstr(ps, "avg10=") : NULL;
+        play_time(when, sizeof when, &t0);
+        VKLOG("[tempo] %s de jogo | RAM %ld MB (pico %ld MB), swap %ld MB, total %ld MB | threads %ld", when, kb_of(st, "VmRSS:") >> 10, kb_of(st, "VmHWM:") >> 10,
+              kb_of(st, "VmSwap:") >> 10, (kb_of(st, "VmRSS:") + kb_of(st, "VmSwap:")) >> 10, kb_of(st, "Threads:"));
+        if (n++ % every == 0) mem_owners(when);
         VKLOG("[mem] process: anon %ld MB, file %ld MB, shared %ld MB, swapped %ld MB | system: available %ld MB, free %ld MB, swap free %ld MB, pressure %.*s | pools: zero-copy %.0f MB (%.0f MB of it backed when first used, %.0f MB not used yet), copied %.0f MB, used %.0f MB",
               kb_of(st, "RssAnon:") >> 10, kb_of(st, "RssFile:") >> 10, kb_of(st, "RssShmem:") >> 10, kb_of(st, "VmSwap:") >> 10,
               kb_of(mi, "MemAvailable:") >> 10, kb_of(mi, "MemFree:") >> 10, kb_of(mi, "SwapFree:") >> 10, some ? 11 : 1, some ? some : "?", (g_zc_bytes + g_lazy_bytes) / 1048576.0, g_lazy_bytes / 1048576.0, (g_lazy_total - g_lazy_bytes) / 1048576.0, g_cp_bytes / 1048576.0, g_used_bytes / 1048576.0);
@@ -2061,7 +2105,7 @@ static void *memlog_main(void *arg) {
     return NULL;
 }
 static void memlog_start(void) {
-    const char *e = getenv("DM_VK_MEMLOG"); int s = e ? atoi(e) : 0; if (s <= 0) return;
+    const char *e = getenv("DM_VK_MEMLOG"); int s = e ? atoi(e) : 5; if (s <= 0) return;   // ligado por padrão; 0 desliga
     pthread_t t; if (!pthread_create(&t, NULL, memlog_main, (void *)(uintptr_t)s)) pthread_detach(t);
 }
 uint64_t mtl_sub_commit(void) {
