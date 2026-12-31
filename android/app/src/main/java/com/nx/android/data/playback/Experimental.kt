@@ -27,6 +27,8 @@ internal object Experimental {
         Option("DM_VK_NOCULL", "Descarte de faces", "Diagnóstico gráfico", listOf("" to "Padrão", "1" to "Desligado")),
         Option("DM_VK_PRETRANSFORM", "Pré-rotação da tela", "Diagnóstico gráfico", listOf("" to "Padrão", "0" to "Desligado")),
         Option("DM_VK_NAN_SANITIZE", "Filtro de NaN/Inf", "Diagnóstico gráfico", ON_OFF),
+        Option("DM_VK_MEMLOG", "Registro de memória", "Anota o uso de RAM no log a cada 5 s", listOf("" to "Desligado", "5" to "Ligado")),
+        Option("DM_VK_NOPREWARM", "Preparo antecipado de shaders", "Desligar pode poupar RAM, com mais engasgos", listOf("" to "Ligado", "1" to "Desligado")),
     )
 
     fun prefKey(o: Option) = "exp_" + o.key
