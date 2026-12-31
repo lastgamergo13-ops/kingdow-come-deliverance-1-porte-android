@@ -198,6 +198,7 @@ class PadView(context: Context, private val prefs: PrefsStore, private val pack:
     private val btnWasHeld = BooleanArray(32)
 
     private fun hybridButtonBitmap(name: String): Bitmap? {
+        if (styleState == PadStyle.NX2ARM) return null
         val resId = HYBRID_BUTTON_RES[name.lowercase()] ?: return null
         if (hybridIcons.containsKey(resId)) return hybridIcons[resId]
         val bmp = runCatching { BitmapFactory.decodeResource(resources, resId) }.getOrNull()
@@ -213,6 +214,7 @@ class PadView(context: Context, private val prefs: PrefsStore, private val pack:
     fun hasCustomIcon(name: String): Boolean = customIconFile(name).isFile
 
     private fun customIcon(name: String): Bitmap? {
+        if (styleState == PadStyle.NX2ARM) return null
         if (customIcons.containsKey(name)) return customIcons[name]
         val f = customIconFile(name)
         val bmp = if (f.isFile) runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull() else null
@@ -522,7 +524,12 @@ class PadView(context: Context, private val prefs: PrefsStore, private val pack:
                     l = PadLayout.parse(JSONObject(Native.padLayout()).toString())
                 }
             }
-            l = applySplitDpad(l)
+            if (styleState == PadStyle.NX2ARM) {
+                l = Nx2armLayout.apply(l)
+                nativeIndexOf = IntArray(l.controls.size) { it }   // direcional inteiro, como no nx2arm
+            } else {
+                l = applySplitDpad(l)
+            }
             layoutVer = l.ver
             layoutW = l.w; layoutH = l.h
             if (l.name != layoutName) { layoutName = l.name; loadTheme() }   // 布局换了（旋转跨过 1.9）：图册与精灵跟着换
@@ -790,6 +797,7 @@ class PadView(context: Context, private val prefs: PrefsStore, private val pack:
 
     /** 换风格：只动绘制的主题状态，输入状态不碰 */
     private fun applyStyle() {
+        fetchLayout()
         loadTheme()
         invalidate()
     }
@@ -812,6 +820,12 @@ class PadView(context: Context, private val prefs: PrefsStore, private val pack:
             )
         }
         PadStyle.DEFAULT -> null
+        PadStyle.NX2ARM -> File(context.filesDir, DEFAULT_THEME_DIR).let { d ->
+            ThemeSource(
+                text = { File(d, "theme.tsv").takeIf { it.isFile }?.readText() },
+                atlas = { name -> BitmapFactory.decodeFile(File(d, name).absolutePath) },
+            )
+        }
     }
 
     /** 读主题：自带读数据包自带的 overlay/，默认读 app 里的默认主题包；都没有就走矢量退路 */

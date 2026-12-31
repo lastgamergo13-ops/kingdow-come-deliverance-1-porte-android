@@ -13,7 +13,9 @@ enum class PadStyle(val key: String) {
     /** 数据包自带的主题贴图 */
     PACK("pack"),
     /** app 里的默认主题包（ergo） */
-    DEFAULT("default");
+    DEFAULT("default"),
+    /** Controles padrão do nx2arm: posições e tema originais (não editáveis) */
+    NX2ARM("nx2arm");
 
     companion object {
         /** 偏好键的前缀，后面接 title ID（每个游戏各记一份） */

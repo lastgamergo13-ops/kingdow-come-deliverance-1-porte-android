@@ -701,9 +701,9 @@ private fun ControlRows(
     }
     StickColorRow(stickColor) { stickColor = it; onStickBorderColor(it) }
     // 按键风格：自带（数据包的主题贴图）或默认（app 里的默认主题包）。只换皮，布局与命中不变
-    OptionRow(Icons.Filled.Palette, stringResource(R.string.drawer_pad_style), listOf(packLabel, defaultLabel),
-        if (style == PadStyle.DEFAULT) defaultLabel else packLabel) { name ->
-        val picked = if (name == defaultLabel) PadStyle.DEFAULT else PadStyle.PACK
+    OptionRow(Icons.Filled.Palette, stringResource(R.string.drawer_pad_style), listOf(packLabel, defaultLabel, "nx2arm"),
+        when (style) { PadStyle.DEFAULT -> defaultLabel; PadStyle.NX2ARM -> "nx2arm"; else -> packLabel }) { name ->
+        val picked = when (name) { defaultLabel -> PadStyle.DEFAULT; "nx2arm" -> PadStyle.NX2ARM; else -> PadStyle.PACK }
         style = picked
         onPadStyle(picked)
     }

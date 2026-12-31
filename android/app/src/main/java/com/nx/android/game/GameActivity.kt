@@ -1034,6 +1034,10 @@ class GameActivity : ComponentActivity(), SurfaceHolder.Callback {
     // ---- 布局编辑器（App 自己的面板）：游戏等着，触摸归编辑器 ----
 
     private fun openEditor() {
+        if (padView.style == com.nx.android.game.input.PadStyle.NX2ARM) {
+            android.widget.Toast.makeText(this, "O estilo nx2arm não é editável. Escolha outro estilo.", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         drawerOpen = false
         editorOpen = true
         padView.openEditor()
