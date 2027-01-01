@@ -238,6 +238,13 @@ internal object GameTuning {
                     }
                 }
             }
+            // o jogo procura a pasta de idiomas com o nome exato e o armazenamento do app diferencia maiúsculas:
+            // deixa a pasta com os dois nomes
+            for ((from, to) in listOf("localization" to "Localization", "Localization" to "localization")) {
+                val src = File(tmp, from)
+                val dst = File(tmp, to)
+                if (src.isDirectory && !dst.exists()) { src.copyRecursively(dst); break }
+            }
             if (!tmp.renameTo(File(modsRoot, name))) throw IOException("rename")
         } catch (e: Throwable) {
             tmp.deleteRecursively()

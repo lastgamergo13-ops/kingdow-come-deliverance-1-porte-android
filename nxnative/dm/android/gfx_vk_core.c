@@ -11,7 +11,10 @@
 #include "nvn_hmap.h"
 #include "nvn_dirty.h"
 #include <android/hardware_buffer.h>
+#include <dirent.h>
 #include <dlfcn.h>
+#include <malloc.h>
+#include <stdlib.h>
 #include <errno.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -2087,6 +2090,58 @@ static void mem_owners(const char *when) {
         m[best].ram = m[best].swap = 0;
     }
 }
+// Quem gasta CPU: as 5 threads que mais usaram o processador desde a última amostra, e a frequência dos núcleos
+static void cpu_report(const char *when, unsigned secs) {
+    static struct { int tid; unsigned long ticks; } prev[256]; static int nprev;
+    struct { int tid; unsigned long ticks, delta; char name[20]; } now[256]; int n = 0;
+    DIR *d = opendir("/proc/self/task"); if (!d) return;
+    struct dirent *e;
+    while (n < 256 && (e = readdir(d))) {
+        int tid = atoi(e->d_name); if (tid <= 0) continue;
+        char path[80], buf[512]; snprintf(path, sizeof path, "/proc/self/task/%d/stat", tid);
+        FILE *f = fopen(path, "r"); if (!f) continue;
+        size_t len = fread(buf, 1, sizeof buf - 1, f); fclose(f); buf[len] = 0;
+        char *a = strchr(buf, '('), *z = strrchr(buf, ')'); unsigned long ut, st;
+        if (!a || !z || sscanf(z + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &ut, &st) != 2) continue;
+        now[n].tid = tid; now[n].ticks = ut + st; now[n].delta = 0;
+        for (int i = 0; i < nprev; i++) if (prev[i].tid == tid) { now[n].delta = ut + st - prev[i].ticks; break; }
+        snprintf(now[n].name, sizeof now[n].name, "%.*s", (int)(z - a - 1), a + 1);
+        n++;
+    }
+    closedir(d);
+    for (int i = 0; i < n; i++) { prev[i].tid = now[i].tid; prev[i].ticks = now[i].ticks; }
+    nprev = n;
+    long hz = sysconf(_SC_CLK_TCK); if (hz <= 0) hz = 100;
+    char line[400]; int at = 0; line[0] = 0;
+    for (int k = 0; k < 5; k++) {
+        int best = -1;
+        for (int i = 0; i < n; i++) if (now[i].delta && (best < 0 || now[i].delta > now[best].delta)) best = i;
+        if (best < 0) break;
+        at += snprintf(line + at, sizeof line - at, " %s=%lu%%", now[best].name, now[best].delta * 100 / (hz * secs));
+        now[best].delta = 0;
+        if (at >= (int)sizeof line - 40) break;
+    }
+    VKLOG("[cpu] %s threads mais pesadas (100%% = um núcleo):%s", when, line);
+    at = 0; line[0] = 0;
+    for (int c = 0; c < 16 && at < (int)sizeof line - 16; c++) {
+        char path[96]; snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", c);
+        FILE *f = fopen(path, "r"); if (!f) continue;
+        long khz = 0; if (fscanf(f, "%ld", &khz) == 1) at += snprintf(line + at, sizeof line - at, " %d:%ld", c, khz / 1000);
+        fclose(f);
+    }
+    if (at) VKLOG("[cpu] %s núcleos (MHz):%s", when, line);
+}
+// Devolve ao Android a memória que o alocador nativo já liberou mas ainda segura
+static void mem_purge(const char *when, char *st, size_t cap) {
+#ifdef M_PURGE
+    slurp_small("/proc/self/status", st, cap); long before = kb_of(st, "VmRSS:") + kb_of(st, "VmSwap:");
+    mallopt(M_PURGE, 0);
+    slurp_small("/proc/self/status", st, cap); long after = kb_of(st, "VmRSS:") + kb_of(st, "VmSwap:");
+    VKLOG("[mem] %s limpeza do alocador: %ld MB devolvidos", when, (before - after) >> 10);
+#else
+    (void)when; (void)st; (void)cap;
+#endif
+}
 static void *memlog_main(void *arg) {
     unsigned s = (unsigned)(uintptr_t)arg; char st[4096], mi[4096], ps[256];
     struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0); unsigned n = 0, every = s < 30 ? 30 / s : 1; char when[16];
@@ -2097,7 +2152,8 @@ static void *memlog_main(void *arg) {
         play_time(when, sizeof when, &t0);
         VKLOG("[tempo] %s de jogo | RAM %ld MB (pico %ld MB), swap %ld MB, total %ld MB | threads %ld", when, kb_of(st, "VmRSS:") >> 10, kb_of(st, "VmHWM:") >> 10,
               kb_of(st, "VmSwap:") >> 10, (kb_of(st, "VmRSS:") + kb_of(st, "VmSwap:")) >> 10, kb_of(st, "Threads:"));
-        if (n++ % every == 0) mem_owners(when);
+        cpu_report(when, s);
+        if (n++ % every == 0) { mem_purge(when, st, sizeof st); mem_owners(when); slurp_small("/proc/self/status", st, sizeof st); }
         VKLOG("[mem] process: anon %ld MB, file %ld MB, shared %ld MB, swapped %ld MB | system: available %ld MB, free %ld MB, swap free %ld MB, pressure %.*s | pools: zero-copy %.0f MB (%.0f MB of it backed when first used, %.0f MB not used yet), copied %.0f MB, used %.0f MB",
               kb_of(st, "RssAnon:") >> 10, kb_of(st, "RssFile:") >> 10, kb_of(st, "RssShmem:") >> 10, kb_of(st, "VmSwap:") >> 10,
               kb_of(mi, "MemAvailable:") >> 10, kb_of(mi, "MemFree:") >> 10, kb_of(mi, "SwapFree:") >> 10, some ? 11 : 1, some ? some : "?", (g_zc_bytes + g_lazy_bytes) / 1048576.0, g_lazy_bytes / 1048576.0, (g_lazy_total - g_lazy_bytes) / 1048576.0, g_cp_bytes / 1048576.0, g_used_bytes / 1048576.0);

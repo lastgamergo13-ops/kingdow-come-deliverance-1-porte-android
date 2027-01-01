@@ -22,6 +22,8 @@ internal object Experimental {
             listOf("" to "Desligadas", "1" to "Ligadas")),
         Option("DM_MENU_AUTOHIDE", "Esconder botão de menu", "Some após 4 s sem toque e continua no mesmo lugar",
             listOf("" to "Desligado", "1" to "Ligado")),
+        Option("DM_GPU_TURBO", "GPU sempre no máximo", "Desligar reduz calor e bateria; compare o FPS",
+            listOf("" to "Padrão", "0" to "Desligado")),
         Option("DM_VK_ASYNC_PIPE", "Shaders assíncronos", "Menos engasgos; pode falhar a imagem por instantes", ON_OFF),
         Option("DM_VK_MT_REPLAY", "Renderizar em outra thread", "Teste de desempenho", ON_OFF),
         Option("DM_VK_NOCULL", "Descarte de faces", "Diagnóstico gráfico", listOf("" to "Padrão", "1" to "Desligado")),
