@@ -1,5 +1,6 @@
 package com.nx.android.feature.gamedetail
 
+import com.nx.android.core.ui.components.QuietButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -191,4 +192,31 @@ internal fun GameTuningDialog(pack: File, romfsAt: String, titleId: String?, onD
             TextButton(enabled = !busy, onClick = onDismiss) { Text(locale.str(R.string.common_close)) }
         },
     )
+}
+
+/** Botões de mods na página do jogo, logo abaixo dos saves: instalar direto ou abrir a lista */
+@Composable
+internal fun ModButtons(pack: File, onToast: (String) -> Unit, onManage: () -> Unit) {
+    val locale = LocalAppLocale.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            scope.launch {
+                val r = withContext(Dispatchers.IO) { GameTuning.installMod(context, pack, uri) }
+                busy = false
+                onToast(r.fold(
+                    onSuccess = { locale.str(R.string.tune_mod_installed, it.first, it.second) },
+                    onFailure = { locale.str(R.string.tune_mod_failed, modErrorText(locale, it)) },
+                ))
+            }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        QuietButton(locale.str(if (busy) R.string.tune_mod_installing else R.string.tune_mod_install),
+            onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f), enabled = !busy)
+        QuietButton(locale.str(R.string.tune_mods_title), onClick = onManage, modifier = Modifier.weight(1f), enabled = !busy)
+    }
 }

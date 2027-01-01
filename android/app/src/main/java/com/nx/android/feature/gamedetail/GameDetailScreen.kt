@@ -594,6 +594,8 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
                         Spacer(Modifier.height(10.dp))
                         SaveRows(ported, e.label, saveRepository, saveIo, actions.onToast)
                         Spacer(Modifier.height(6.dp))
+                        ModButtons(ported.pack, actions.onToast, onManage = { tuningOpen = true })
+                        Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             // 一个「运行」：运行库过期/缺失也点它——门放行后游戏页的 Loading 自己重建。
                             // 占用不在这里拦：点「运行」由门统一裁决（在跑的带回、别的拒绝并说明）。
