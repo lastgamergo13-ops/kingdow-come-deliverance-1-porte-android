@@ -2142,6 +2142,17 @@ static void mem_purge(const char *when, char *st, size_t cap) {
     (void)when; (void)st; (void)cap;
 #endif
 }
+uint64_t vk_diag_quadros(void);   // quadros do jogo apresentados (gfx_vk_present.c)
+// FPS do intervalo e velocidade da GPU (quando o aparelho deixa ler), para ver o efeito de pausas e do aquecimento
+static void fps_report(const char *when, unsigned secs) {
+    static unsigned long antes;
+    unsigned long agora = (unsigned long)vk_diag_quadros(), n = agora - antes; antes = agora;
+    long hz = -1;
+    const char *path[] = {"/sys/class/kgsl/kgsl-3d0/gpuclk", "/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq"};
+    for (int i = 0; i < 2 && hz <= 0; i++) { FILE *f = fopen(path[i], "r"); if (f) { if (fscanf(f, "%ld", &hz) != 1) hz = -1; fclose(f); } }
+    if (hz > 0) VKLOG("[fps] %s média %.1f, GPU a %ld MHz", when, (double)n / secs, hz / 1000000);
+    else VKLOG("[fps] %s média %.1f (velocidade da GPU: sem permissão para ler)", when, (double)n / secs);
+}
 static void *memlog_main(void *arg) {
     unsigned s = (unsigned)(uintptr_t)arg; char st[4096], mi[4096], ps[256];
     struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0); unsigned n = 0, every = s < 30 ? 30 / s : 1; char when[16];
@@ -2152,6 +2163,7 @@ static void *memlog_main(void *arg) {
         play_time(when, sizeof when, &t0);
         VKLOG("[tempo] %s de jogo | RAM %ld MB (pico %ld MB), swap %ld MB, total %ld MB | threads %ld", when, kb_of(st, "VmRSS:") >> 10, kb_of(st, "VmHWM:") >> 10,
               kb_of(st, "VmSwap:") >> 10, (kb_of(st, "VmRSS:") + kb_of(st, "VmSwap:")) >> 10, kb_of(st, "Threads:"));
+        fps_report(when, s);
         cpu_report(when, s);
         if (n++ % every == 0) { mem_purge(when, st, sizeof st); mem_owners(when); slurp_small("/proc/self/status", st, sizeof st); }
         VKLOG("[mem] process: anon %ld MB, file %ld MB, shared %ld MB, swapped %ld MB | system: available %ld MB, free %ld MB, swap free %ld MB, pressure %.*s | pools: zero-copy %.0f MB (%.0f MB of it backed when first used, %.0f MB not used yet), copied %.0f MB, used %.0f MB",
