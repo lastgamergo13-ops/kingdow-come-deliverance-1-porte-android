@@ -363,6 +363,13 @@ private fun AboutSection(ob: OnboardingState, update: UpdateViewModel, actions: 
             fileProviderOn = on
         },
     )
+    val filesContext = androidx.compose.ui.platform.LocalContext.current
+    ActionRow(
+        title = "Arquivos do app",
+        label = "Abrir",
+        note = "Abre no celular as pastas do jogo, saves e registros. O jogo fica em files/work.",
+        enabled = fileProviderOn,
+    ) { openAppFiles(filesContext) }
     ActionRow(
         title = stringResource(R.string.set_rerun_onboarding),
         label = stringResource(R.string.set_run_onboarding),
@@ -377,4 +384,21 @@ private fun languageLabel(mode: AppLocale.Mode): String = when (mode) {
     AppLocale.Mode.ZH -> stringResource(R.string.set_language_zh)
     AppLocale.Mode.EN -> stringResource(R.string.set_language_en)
     AppLocale.Mode.PT -> stringResource(R.string.set_language_pt)
+}
+
+/** Abre a pasta do app no gerenciador de arquivos do sistema (o mesmo recurso que os emuladores usam) */
+private fun openAppFiles(context: android.content.Context) {
+    val root = context.dataDir.canonicalPath
+    val uri = android.provider.DocumentsContract.buildRootUri(context.packageName + ".documents", root)
+    // o app "Arquivos" do Android vem oculto em muitos celulares: tenta o padrão e depois ele pelo nome
+    for (pkg in listOf(null, "com.google.android.documentsui", "com.android.documentsui")) {
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+            .setDataAndType(uri, "vnd.android.document/root")
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        if (pkg != null) intent.setPackage(pkg)
+        if (runCatching { context.startActivity(intent) }.isSuccess) return
+    }
+    android.widget.Toast.makeText(context, "Este celular não abriu o app Arquivos. Use o Material Files.",
+        android.widget.Toast.LENGTH_LONG).show()
 }
