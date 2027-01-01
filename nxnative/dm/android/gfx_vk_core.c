@@ -2153,6 +2153,57 @@ static void fps_report(const char *when, unsigned secs) {
     if (hz > 0) VKLOG("[fps] %s média %.1f, GPU a %ld MHz", when, (double)n / secs, hz / 1000000);
     else VKLOG("[fps] %s média %.1f (velocidade da GPU: sem permissão para ler)", when, (double)n / secs);
 }
+// O que trava o jogo: leituras do swap, leituras do armazenamento, threads esperando disco, ocupação da GPU e memória do aparelho
+static long file_num(const char *path) {
+    FILE *f = fopen(path, "r"); if (!f) return -1;
+    long v = -1; if (fscanf(f, "%ld", &v) != 1) v = -1;
+    fclose(f); return v;
+}
+static long field_of(const char *path, const char *key) {
+    FILE *f = fopen(path, "r"); if (!f) return -1;
+    char line[256]; long v = -1; size_t k = strlen(key);
+    while (fgets(line, sizeof line, f)) if (!strncmp(line, key, k)) { v = atol(line + k); break; }
+    fclose(f); return v;
+}
+static int stat_of(const char *path, char *state, unsigned long *majflt) {
+    FILE *f = fopen(path, "r"); if (!f) return 0;
+    char buf[512]; size_t n = fread(buf, 1, sizeof buf - 1, f); fclose(f); buf[n] = 0;
+    char *z = strrchr(buf, ')');
+    return z && sscanf(z + 1, " %c %*d %*d %*d %*d %*d %*u %*u %*u %lu", state, majflt) == 2;
+}
+static void diag_report(const char *when, unsigned secs) {
+    static unsigned long maj_antes; static long read_antes = -1; static int primeiro = 1;
+    char st = '?'; unsigned long maj = 0; stat_of("/proc/self/stat", &st, &maj);
+    unsigned long faltas = primeiro ? 0 : maj - maj_antes; maj_antes = maj;
+    long rb = field_of("/proc/self/io", "read_bytes:");
+    long lido = rb >= 0 && read_antes >= 0 ? (rb - read_antes) >> 20 : -1; read_antes = rb;
+    int paradas = 0, total = 0;
+    DIR *d = opendir("/proc/self/task");
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            int tid = atoi(e->d_name); if (tid <= 0) continue;
+            char path[80]; snprintf(path, sizeof path, "/proc/self/task/%d/stat", tid);
+            char s; unsigned long m;
+            if (stat_of(path, &s, &m)) { total++; if (s == 'D') paradas++; }
+        }
+        closedir(d);
+    }
+    long busy = -1, tot = 0, ocup = 0;
+    FILE *f = fopen("/sys/class/kgsl/kgsl-3d0/gpubusy", "r");
+    if (f) { if (fscanf(f, "%ld %ld", &ocup, &tot) == 2 && tot > 0) busy = ocup * 100 / tot; fclose(f); }
+    long livre = field_of("/proc/meminfo", "MemAvailable:"), swap = field_of("/proc/meminfo", "SwapFree:");
+    long temp = file_num("/sys/class/power_supply/battery/temp");
+    char extra[128]; int at = 0; extra[0] = 0;
+    if (lido >= 0) at += snprintf(extra + at, sizeof extra - at, " | lido do armazenamento %ld MB", lido);
+    if (busy >= 0) at += snprintf(extra + at, sizeof extra - at, " | GPU ocupada %ld%%", busy);
+    if (temp > 0) at += snprintf(extra + at, sizeof extra - at, " | bateria %ld.%ld C", temp / 10, temp % 10);
+    VKLOG("[diag] %s buscas no swap/disco %lu/s | threads esperando disco %d de %d | aparelho: %ld MB livres, swap livre %ld MB%s",
+          when, faltas / (secs ? secs : 1), paradas, total, livre >> 10, swap >> 10, extra);
+    if (!primeiro && faltas / (secs ? secs : 1) > 500) VKLOG("[alerta] %s o jogo está buscando muita memória no swap (causa engasgos)", when);
+    if (livre > 0 && livre < 450 * 1024) VKLOG("[alerta] %s pouca memória no aparelho (%ld MB): risco de fechamento", when, livre >> 10);
+    primeiro = 0;
+}
 static void *memlog_main(void *arg) {
     unsigned s = (unsigned)(uintptr_t)arg; char st[4096], mi[4096], ps[256];
     struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0); unsigned n = 0, every = s < 30 ? 30 / s : 1; char when[16];
@@ -2164,6 +2215,7 @@ static void *memlog_main(void *arg) {
         VKLOG("[tempo] %s de jogo | RAM %ld MB (pico %ld MB), swap %ld MB, total %ld MB | threads %ld", when, kb_of(st, "VmRSS:") >> 10, kb_of(st, "VmHWM:") >> 10,
               kb_of(st, "VmSwap:") >> 10, (kb_of(st, "VmRSS:") + kb_of(st, "VmSwap:")) >> 10, kb_of(st, "Threads:"));
         fps_report(when, s);
+        diag_report(when, s);
         cpu_report(when, s);
         if (n++ % every == 0) { mem_purge(when, st, sizeof st); mem_owners(when); slurp_small("/proc/self/status", st, sizeof st); }
         VKLOG("[mem] process: anon %ld MB, file %ld MB, shared %ld MB, swapped %ld MB | system: available %ld MB, free %ld MB, swap free %ld MB, pressure %.*s | pools: zero-copy %.0f MB (%.0f MB of it backed when first used, %.0f MB not used yet), copied %.0f MB, used %.0f MB",
