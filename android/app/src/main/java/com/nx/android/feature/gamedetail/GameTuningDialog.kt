@@ -142,6 +142,14 @@ internal fun GameTuningDialog(pack: File, romfsAt: String, titleId: String?, onD
                     Spacer(Modifier.padding(top = 8.dp))
                 }
 
+                if (isKcd) {
+                    val fixOn = remember(tick) { GameTuning.ghostFix(pack, romfsAt) }
+                    TextButton(enabled = !busy, onClick = {
+                        GameTuning.setGhostFix(pack, romfsAt, !fixOn).onFailure { message = it.message }
+                        tick++
+                    }) { Text(if (fixOn) "Correção de rastros e sombras: LIGADA" else "Correção de rastros e sombras: desligada") }
+                }
+
                 Text(locale.str(R.string.tune_mods_title), style = MaterialTheme.typography.titleSmall)
                 Text(
                     locale.str(R.string.tune_mods_hint),

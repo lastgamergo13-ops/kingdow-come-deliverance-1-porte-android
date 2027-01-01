@@ -95,6 +95,32 @@ internal object GameTuning {
         }
     }
 
+    // ---- rastros e sombras (teste)
+
+    private const val FIX_BEGIN = "; >>> nx2a-ghost-fix"
+    private const val FIX_END = "; <<< nx2a-ghost-fix"
+
+    fun ghostFix(pack: File, romfsAt: String): Boolean =
+        cfgFiles(pack, romfsAt).any { it.isFile && FIX_BEGIN in it.readText(Charsets.UTF_8) }
+
+    /** Desliga a suavização temporal, o desfoque de movimento e o SSDO no user.cfg do Kingdom Come */
+    fun setGhostFix(pack: File, romfsAt: String, on: Boolean): Result<Unit> = runCatching {
+        val files = cfgFiles(pack, romfsAt)
+        if (files.isEmpty()) throw IOException("user.cfg")
+        for (cfg in files) {
+            var inside = false
+            val kept = ArrayList<String>()
+            if (cfg.isFile) for (l in cfg.readText(Charsets.UTF_8).split('\n').map { it.trimEnd('\r') }) {
+                if (l == FIX_BEGIN) { inside = true; continue }
+                if (l == FIX_END) { inside = false; continue }
+                if (!inside) kept.add(l)
+            }
+            while (kept.isNotEmpty() && kept.last().isEmpty()) kept.removeAt(kept.lastIndex)
+            if (on) kept.addAll(listOf(FIX_BEGIN, "r_AntialiasingMode = 1", "r_MotionBlur = 0", "r_ssdo = 0", FIX_END))
+            writeAtomic(cfg, kept.joinToString("\n") + "\n")
+        }
+    }
+
     // ---- mods
 
     private const val MODS_DIR = "romfs_mods"
@@ -166,8 +192,14 @@ internal object GameTuning {
         if (names.isEmpty()) throw ModError("empty")
         val tops = names.map { it.substringBefore('/', "") }.toSet()
         val single = tops.size == 1 && tops.first().isNotEmpty() && tops.first().lowercase() !in ROOT_DIRS && names.all { it.contains('/') }
-        val strip = if (single) tops.first() + "/" else ""
-        val hasManifest = names.any { it.removePrefix(strip) == "mod.manifest" }
+        // mods no formato de emulador (Eden, Strato, Atmosphere) guardam os arquivos dentro de uma pasta romfs/:
+        // só o que está dentro dela substitui arquivos do jogo
+        val romfs = Regex("(^|/)romfs/", RegexOption.IGNORE_CASE)
+        val emulator = names.any { romfs.containsMatchIn(it) }
+        val strip = if (single && !emulator) tops.first() + "/" else ""
+        fun relative(n: String): String =
+            if (!emulator) n.removePrefix(strip) else romfs.find(n)?.let { n.substring(it.range.last + 1) } ?: ""
+        val hasManifest = names.any { relative(it) == "mod.manifest" }
 
         val modsRoot = File(pack, MODS_DIR)
         modsRoot.mkdirs()
@@ -187,7 +219,7 @@ internal object GameTuning {
                         val e = zin.nextEntry ?: break
                         if (e.isDirectory) { zin.closeEntry(); continue }
                         val clean = cleanName(e.name) ?: throw ModError("unsafe", e.name)
-                        val rel = clean.removePrefix(strip)
+                        val rel = relative(clean)
                         if (rel.isEmpty()) { zin.closeEntry(); continue }
                         val out = File(tmp, prefix + rel)
                         if (!out.canonicalPath.startsWith(tmp.canonicalPath + File.separator)) throw ModError("unsafe", e.name)
