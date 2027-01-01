@@ -130,7 +130,7 @@ object HudData {
                             (if (label != null) "$label " else "") + "${fps.toInt()} fps"
                         }
                     }
-                    HudLine(text, HudRole.ACCENT)
+                    HudLine(text, HudRole.GOOD)
                 }
                 HudField.FRAME_TIME -> if (fgOn) null else HudLine(s.frameMs?.let { num("%.1f ms", it) } ?: PLACEHOLDER, HudRole.PLAIN)
                 HudField.CPU -> HudLine(s.cpuPercent?.let { num("CPU %.0f%%", it) } ?: "CPU $PLACEHOLDER", HudRole.PLAIN)
