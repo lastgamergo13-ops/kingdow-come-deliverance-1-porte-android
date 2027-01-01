@@ -29,6 +29,10 @@ internal object Experimental {
         Option("DM_VK_NOCULL", "Descarte de faces", "Diagnóstico gráfico", listOf("" to "Padrão", "1" to "Desligado")),
         Option("DM_VK_PRETRANSFORM", "Pré-rotação da tela", "Diagnóstico gráfico", listOf("" to "Padrão", "0" to "Desligado")),
         Option("DM_VK_NAN_SANITIZE", "Filtro de NaN/Inf", "Diagnóstico gráfico", ON_OFF),
+        Option("DM_VK_ZEROCOPY_LAZY", "Economia de RAM: reservar sob demanda", "Só prende memória gráfica quando a GPU usar; pode engasgar",
+            listOf("" to "Padrão", "2" to "Ligado")),
+        Option("DM_VK_ZC_CHUNK_MB", "Economia de RAM: blocos menores", "Use junto da opção acima; se a imagem falhar, volte ao padrão",
+            listOf("" to "Padrão", "64" to "64 MB")),
         Option("DM_VK_MEMLOG", "Registro de memória", "Tempo de jogo e uso de RAM no log a cada 5 s", listOf("" to "Ligado", "0" to "Desligado")),
         Option("DM_VK_NOPREWARM", "Preparo antecipado de shaders", "Desligar pode poupar RAM, com mais engasgos", listOf("" to "Ligado", "1" to "Desligado")),
     )
