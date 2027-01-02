@@ -2204,6 +2204,7 @@ static void diag_report(const char *when, unsigned secs) {
     if (livre > 0 && livre < 450 * 1024) VKLOG("[alerta] %s pouca memória no aparelho (%ld MB): risco de fechamento", when, livre >> 10);
     primeiro = 0;
 }
+void dm_mem_jogo(long *heap, long *alias, long *devolvido);   // hle_svc.c
 static void *memlog_main(void *arg) {
     unsigned s = (unsigned)(uintptr_t)arg; char st[4096], mi[4096], ps[256];
     struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0); unsigned n = 0, every = s < 30 ? 30 / s : 1; char when[16];
@@ -2216,6 +2217,8 @@ static void *memlog_main(void *arg) {
               kb_of(st, "VmSwap:") >> 10, (kb_of(st, "VmRSS:") + kb_of(st, "VmSwap:")) >> 10, kb_of(st, "Threads:"));
         fps_report(when, s);
         diag_report(when, s);
+        { long h, a, d; dm_mem_jogo(&h, &a, &d);
+          VKLOG("[jogo] %s o jogo pediu: heap %ld MB + alias %ld MB | já devolvido ao Android %ld MB", when, h, a, d); }
         cpu_report(when, s);
         if (n++ % every == 0) { mem_purge(when, st, sizeof st); mem_owners(when); slurp_small("/proc/self/status", st, sizeof st); }
         VKLOG("[mem] process: anon %ld MB, file %ld MB, shared %ld MB, swapped %ld MB | system: available %ld MB, free %ld MB, swap free %ld MB, pressure %.*s | pools: zero-copy %.0f MB (%.0f MB of it backed when first used, %.0f MB not used yet), copied %.0f MB, used %.0f MB",

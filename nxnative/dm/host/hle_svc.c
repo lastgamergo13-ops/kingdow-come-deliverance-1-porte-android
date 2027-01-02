@@ -2,6 +2,9 @@
 // Register convention: inputs w1.. / outputs w0=Result, x1=value (GetInfo / SetHeapSize), consistent with the public Horizon ABI.
 #include "dm.h"
 #include <sys/mman.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
 #include <errno.h>
 #include <unistd.h>
 #include <unistd.h>
@@ -29,6 +32,7 @@ void dm_guest_alias_range(uint8_t **base, size_t *size) { *base = g_alias; *size
 // The address lies in the guest address block (every guest thread stack is here: the game's own heap or the stack region); the big-stack entry (hle_bigstack.c) uses it to decide whether to switch stacks
 int dm_guest_as_contains(uintptr_t a) { uintptr_t b = (uintptr_t)g_as; return g_as && a >= b && a - b < RESERVE; }
 
+static _Atomic long long g_devolvido;   // bytes já devolvidos ao sistema quando o jogo libera memória (registro [jogo])
 static void *alias_windows_thread(void *arg);
 static void mem_init(void) {
     if (g_as) return;
@@ -57,6 +61,11 @@ static void mem_init(void) {
     g_alias = g_as + 0x10000000; g_alias_cap = DM_GAME_MEM_ALIAS;
     g_stack = g_alias + g_alias_cap; g_stack_cap = DM_GAME_MEM_STACK;
     g_heap  = g_stack + g_stack_cap; g_heap_cap  = RESERVE - (size_t)(g_heap - g_as);
+#if defined(__linux__)
+    // dá nome às regiões do jogo, para o registro de memória separar o jogo do motor (PR_SET_VMA, PR_SET_VMA_ANON_NAME)
+    prctl(0x53564d41, 0, g_alias, g_alias_cap, "jogo-alias");
+    prctl(0x53564d41, 0, g_heap, g_heap_cap, "jogo-heap");
+#endif
     if (!(g_alias_bits = calloc((g_alias_cap >> 18) + 1, sizeof *g_alias_bits))) die("alias region page bitmap calloc");
     LOG("guest AS %p +%#llx  heap %p alias %p stack %p", g_as, (unsigned long long)RESERVE, g_heap, g_alias, g_stack);
     const char *aw = getenv("DM_ALIAS_WINDOWS");
@@ -173,7 +182,13 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         }
         int rc = 0;
         if (size > g_heap_cur) rc = mprotect(g_heap + g_heap_cur, size - g_heap_cur, PROT_READ | PROT_WRITE);
-        else if (size < g_heap_cur) rc = mprotect(g_heap + size, g_heap_cur - size, PROT_NONE);
+        else if (size < g_heap_cur) {
+#if defined(__linux__)
+            // o heap encolheu: devolve as páginas (ao crescer de novo voltam zeradas, como no console)
+            if (!madvise(g_heap + size, g_heap_cur - size, MADV_DONTNEED)) atomic_fetch_add(&g_devolvido, (long long)(g_heap_cur - size));
+#endif
+            rc = mprotect(g_heap + size, g_heap_cur - size, PROT_NONE);
+        }
         if (g_flag.svc) LOG("SetHeapSize %#zx -> base %p mprotect=%d errno=%d", size, g_heap, rc, errno);
         else if (size > g_heap_cur) LOG("[mem] heap %.2f GB (heap region %.2f GB)", size / 1073741824.0, g_heap_cap / 1073741824.0);
         g_heap_cur = size;
@@ -284,6 +299,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
 #endif
         if (mhi > mlo) rc = num == 0x2C ? mprotect((void *)mlo, mhi - mlo, PROT_READ | PROT_WRITE)
                                         : (madvise((void *)mlo, mhi - mlo, drop), mprotect((void *)mlo, mhi - mlo, PROT_NONE));
+        if (!rc && num == 0x2D && mhi > mlo) atomic_fetch_add(&g_devolvido, (long long)(mhi - mlo));
         if (rc) { int err = errno; if (DM_GAME_MEM_MAP_LIMIT && num == 0x2C) pthread_mutex_unlock(&g_phys_mu);
             FILE *mf = fopen("/proc/self/maps", "r"); char ml[256]; int nm = 0;   // what the host's address space holds around the range (ENOMEM: a part of it is not mapped)
             if (mf) { while (fgets(ml, sizeof ml, mf)) { unsigned long long b0, b1; nm++; if (sscanf(ml, "%llx-%llx", &b0, &b1) == 2 && b1 > mlo - 0x400000 && b0 < mhi + 0x400000) LOG("[mem] map: %s", ml); } fclose(mf); }
@@ -347,4 +363,11 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         if (!g_seen[num & 0xff]) { g_seen[num & 0xff] = 1; LOG("SVC %#x x0=%#llx x1=%#llx x2=%#llx (placeholder returns success)", num, regs[0], regs[1], regs[2]); }
         regs[0] = 0; return 0;
     }
+}
+
+// Para o registro [jogo]: heap aberto, memória mapeada na região alias e total já devolvido ao sistema, em MB
+void dm_mem_jogo(long *heap, long *alias, long *devolvido) {
+    *heap = (long)(g_heap_cur >> 20);
+    *alias = (long)(atomic_load(&g_alias_mapped) >> 20);
+    *devolvido = (long)(atomic_load(&g_devolvido) >> 20);
 }
