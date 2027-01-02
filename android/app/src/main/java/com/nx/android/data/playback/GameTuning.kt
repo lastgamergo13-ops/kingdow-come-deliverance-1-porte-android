@@ -121,6 +121,33 @@ internal object GameTuning {
         }
     }
 
+    // ---- economia extra de RAM (teste): o jogo carrega menos coisas
+
+    private const val RAM_BEGIN = "; >>> nx2a-ram-extra"
+    private const val RAM_END = "; <<< nx2a-ram-extra"
+
+    fun ramExtra(pack: File, romfsAt: String): Boolean =
+        cfgFiles(pack, romfsAt).any { it.isFile && RAM_BEGIN in it.readText(Charsets.UTF_8) }
+
+    /** Vale por cima do preset: o bloco fica no fim do user.cfg, e a última linha é a que conta */
+    fun setRamExtra(pack: File, romfsAt: String, on: Boolean): Result<Unit> = runCatching {
+        val files = cfgFiles(pack, romfsAt)
+        if (files.isEmpty()) throw IOException("user.cfg")
+        for (cfg in files) {
+            var inside = false
+            val kept = ArrayList<String>()
+            if (cfg.isFile) for (l in cfg.readText(Charsets.UTF_8).split('\n').map { it.trimEnd('\r') }) {
+                if (l == RAM_BEGIN) { inside = true; continue }
+                if (l == RAM_END) { inside = false; continue }
+                if (!inside) kept.add(l)
+            }
+            while (kept.isNotEmpty() && kept.last().isEmpty()) kept.removeAt(kept.lastIndex)
+            if (on) kept.addAll(listOf(RAM_BEGIN, "e_ViewDistRatio = 10", "e_ViewDistRatioDetail = 5",
+                "e_ViewDistRatioVegetation = 8", "e_ProcVegetation = 0", "e_Decals = 0", "r_TexturesStreamPoolSize = 128", RAM_END))
+            writeAtomic(cfg, kept.joinToString("\n") + "\n")
+        }
+    }
+
     // ---- mods
 
     private const val MODS_DIR = "romfs_mods"

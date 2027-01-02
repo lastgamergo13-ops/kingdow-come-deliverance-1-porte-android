@@ -150,6 +150,14 @@ internal fun GameTuningDialog(pack: File, romfsAt: String, titleId: String?, onD
                     }) { Text(if (fixOn) "Correção de rastros e sombras: LIGADA" else "Correção de rastros e sombras: desligada") }
                 }
 
+                if (isKcd) {
+                    val ramOn = remember(tick) { GameTuning.ramExtra(pack, romfsAt) }
+                    TextButton(enabled = !busy, onClick = {
+                        GameTuning.setRamExtra(pack, romfsAt, !ramOn).onFailure { message = it.message }
+                        tick++
+                    }) { Text(if (ramOn) "Economia extra de RAM: LIGADA" else "Economia extra de RAM: desligada") }
+                }
+
                 Text(locale.str(R.string.tune_mods_title), style = MaterialTheme.typography.titleSmall)
                 Text(
                     locale.str(R.string.tune_mods_hint),
