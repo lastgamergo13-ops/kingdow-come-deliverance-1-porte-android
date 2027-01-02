@@ -1456,4 +1456,4 @@ int dm_fps_ceiling(void) {
 void mtl_xv_window_tex(uint64_t serial) { (void)serial; }
 void mtl_prog_release(prog_t *p) { (void)p; }
 
-uint64_t vk_diag_quadros(void) { return atomic_load(&g_fps_frames); }   // para o registro [fps]
+uint64_t vk_diag_quadros(void) { return __atomic_load_n(&g_presents, __ATOMIC_RELAXED); }   // para o registro [fps]
